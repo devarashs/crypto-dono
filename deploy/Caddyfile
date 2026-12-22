@@ -3,6 +3,15 @@
 # X-Forwarded-Proto, which the app relies on for rate limits and secure cookies
 # (TRUST_PROXY, whose default covers this setup), and ignores the values visitors
 # send. Behind Cloudflare's proxy it needs more: see deploy/README.md.
+{
+	# Caddy logs a request when it cannot reach the app. Overlay addresses contain
+	# the overlay token, so the log leaves the address out.
+	log {
+		format filter {
+			request>uri delete
+		}
+	}
+}
 
 {$DOMAIN} {
 	# No response compression: it would buffer the overlay's Server-Sent Events

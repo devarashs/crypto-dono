@@ -7,9 +7,8 @@
 #   2. Fast-forward to origin/main; refuse if the server's checkout has diverged.
 #   3. Rebuild and restart.
 #   4. Wait for the app to answer its health check.
-#   5. If it does not, save the app's logs in the home folder, return to the
-#      previous commit and rebuild that, then fail loudly so the GitHub run
-#      shows red.
+#   5. If it does not, save the logs in the home folder, return to the previous
+#      commit and rebuild that, then fail loudly so the GitHub run shows red.
 #
 # Migrations only move forward, so a rollback runs the old code against the
 # migrated database. Columns added by new migrations are ignored by old code;
@@ -76,8 +75,8 @@ fi
 
 # Saved here rather than printed: this output becomes the GitHub run's log.
 failure_log="crypto-dono-failed-deploy-$(date -u +%Y-%m-%dT%H%M%SZ).log"
-(umask 077 && docker compose logs --tail 200 --no-color crypto-dono >"$HOME/$failure_log" 2>&1) || true
-log "The new version did not become healthy. Its logs are on the server: ~/$failure_log"
+(umask 077 && docker compose logs --tail 200 --no-color >"$HOME/$failure_log" 2>&1) || true
+log "The new version did not become healthy. The logs are on the server: ~/$failure_log"
 log "Rolling back to $(git rev-parse --short "$previous")."
 git reset --quiet --hard "$previous"
 if docker compose up -d --build --remove-orphans && wait_until_healthy; then

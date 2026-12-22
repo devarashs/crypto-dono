@@ -115,16 +115,15 @@ are deleted.
 
 With the orange cloud on, visitors reach Caddy through Cloudflare. Caddy then has
 to be told to take the visitor's address from Cloudflare, or everyone behind the
-same Cloudflare server shares one rate limit. In `deploy/Caddyfile`, add this at
-the top, with every range from <https://www.cloudflare.com/ips/>:
+same Cloudflare server shares one rate limit. In `deploy/Caddyfile`, add this to
+the block at the top, next to `log`, with every range from
+<https://www.cloudflare.com/ips/>:
 
 ```
-{
 	servers {
 		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 # ...and the rest
 		trusted_proxies_strict
 	}
-}
 ```
 
 and this inside `reverse_proxy`, so the app receives that one address:
@@ -134,6 +133,14 @@ and this inside `reverse_proxy`, so the app receives that one address:
 ```
 
 Leave `TRUST_PROXY` empty: the app still only talks to Caddy.
+
+Commit the change to the repository and deploy it, rather than editing the file on
+the server: a deploy that rolls back runs `git reset --hard`, which erases edits
+made there. Then restart Caddy, which reads the file only when it starts:
+
+```bash
+docker compose restart caddy
+```
 
 ## Automatic deploys from GitHub (optional)
 
@@ -186,5 +193,5 @@ Database migrations run automatically on start. Take a backup first
 | Browser cannot connect | Lightsail firewall has 80 and 443 open; DNS points at the static IP (`dig +short dono.example.com`) |
 | Certificate errors | `docker compose logs caddy`. With Cloudflare, the record must be DNS only (grey) while the first certificate is issued |
 | Service exits on start | `docker compose logs crypto-dono` lists every invalid `.env` setting |
-| An automatic deploy failed | The app's logs from that moment: `~/crypto-dono-failed-deploy-<time>.log` on the server |
+| An automatic deploy failed | The logs from that moment: `~/crypto-dono-failed-deploy-<time>.log` on the server |
 | Everything is slow | `free -h`: swap should exist; if it is always full, move to the 1 GB plan |
