@@ -56,6 +56,53 @@ jobs:
           touch .env
           docker compose pull --ignore-buildable
           docker compose build --pull
+      # Runs deploy/update.sh for real, from a version on an older Caddy to this
+      # one, against a throwaway copy of the repository.
+      - name: Deploy an update
+        env:
+          COMPOSE_FILE: docker-compose.yml:deploy/compose.production.yml
+          DOMAIN: localhost
+        run: |
+          export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.com GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com
+          server="$RUNNER_TEMP/crypto-dono"
+          mkdir "$server"
+          git archive HEAD | tar -x -C "$server"
+          cd "$server"
+          printf '%s\n' PUBLIC_BASE_URL=https://localhost NOWPAYMENTS_API_KEY=ci NOWPAYMENTS_IPN_SECRET=ci \
+            OVERLAY_TOKEN=ci-overlay-token-0123456789abcdef > .env
+          git init -q -b main
+          sed -i 's/caddy:[0-9.]*-alpine/caddy:2.11.8-alpine/' deploy/compose.production.yml
+          git add -A && git commit -qm "The version before"
+          docker compose up -d --build
+          docker pull -q hello-world
+
+          cp "$GITHUB_WORKSPACE/deploy/compose.production.yml" deploy/compose.production.yml
+          echo '# changed' >> deploy/Caddyfile
+          git commit -qam "The version to deploy"
+          git clone -q --bare . "$RUNNER_TEMP/origin.git"
+          git remote add origin "$RUNNER_TEMP/origin.git"
+          git reset -q --hard HEAD~1
+          sh deploy/update.sh
+
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          docker compose exec -T caddy grep -qx '# changed' /etc/caddy/Caddyfile
+          curl -fsSk https://localhost/healthz
+          docker image inspect hello-world > /dev/null
+          if docker image inspect caddy:2.11.8-alpine > /dev/null 2>&1; then
+            echo "the replaced Caddy image is still there" && exit 1
+          fi
+
+          # A version that does not build is rolled back, and the site keeps working.
+          deployed="$(git rev-parse HEAD)"
+          echo 'RUN false' >> Dockerfile
+          git commit -qam "A version that does not build"
+          git push -q origin main
+          git reset -q --hard "$deployed"
+          if sh deploy/update.sh; then
+            echo "expected the deploy to fail" && exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$deployed"
+          curl -fsSk https://localhost/healthz
 
   # Deploys main to the server once both checks pass. Configured per repository:
   #   variables: DEPLOY_HOST (server address), DEPLOY_KNOWN_HOSTS (its SSH host key)
