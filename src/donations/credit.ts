@@ -5,7 +5,7 @@ import type { Donation, PurchasedSound } from './donation-repository.ts';
 /**
  * Credits the amount received. A payment at most `tolerancePercent` short counts
  * in full, so a network fee taken out on the way does not turn $5.00 into $4.97.
- * Never more than was requested.
+ * Never more than was requested; otherwise rounded down, so never more than arrived.
  *
  * @returns `null` when the amount received is not known in the donation's currency.
  */
@@ -16,8 +16,8 @@ export function creditFor(
 ): number | null {
   if (received === null || received.currency !== requested.currency) return null;
   const countsInFull =
-    BigInt(received.amountMinor) * 100n >= BigInt(requested.amountMinor) * BigInt(100 - tolerancePercent);
-  return countsInFull ? requested.amountMinor : received.amountMinor;
+    received.numerator * 100n >= BigInt(requested.amountMinor) * BigInt(100 - tolerancePercent) * received.denominator;
+  return countsInFull ? requested.amountMinor : Number(received.numerator / received.denominator);
 }
 
 /** The sound this donation bought, or `null` if there was none or it was not paid in full. */

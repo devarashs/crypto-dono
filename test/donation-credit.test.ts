@@ -170,6 +170,12 @@ describe('a donation paid in full, or nearly', () => {
     expect(context.boards()).toEqual(listedAt(10_000));
   });
 
+  it('accepts a shortfall of exactly the tolerance on an amount that does not divide evenly', async () => {
+    const context = start({}, { amountMinor: 101 });
+    await context.ipn('confirmed', 0.95, { price_amount: 1.01, pay_amount: 1 });
+    expect(context.alerts).toMatchObject([{ amount: '$1.01' }]);
+  });
+
   it('follows UNDERPAYMENT_TOLERANCE_PERCENT', async () => {
     const context = start({ UNDERPAYMENT_TOLERANCE_PERCENT: '0' });
     await context.ipn('confirmed', 1.98);
@@ -207,10 +213,10 @@ describe('when the amount received changes or is missing', () => {
     expect(context.alerts).toHaveLength(1);
   });
 
-  it('keeps the known amount when a later status omits it', async () => {
+  it.each([null, 0, '0.00'])('keeps the known amount when a later status reports %j', async (paid) => {
     const context = start();
     await context.ipn('confirmed', 1);
-    await context.ipn('finished', null);
+    await context.ipn('finished', paid);
     expect(context.boards()).toEqual(listedAt(5_000));
   });
 });
@@ -242,24 +248,26 @@ describe('a second payment for the same donation', () => {
     expect(context.donation()).toMatchObject({ status: 'finished', nowpaymentsPaymentId: '1' });
   });
 
-  it('counts a repeat deposit in the same coin', async () => {
+  it.each([
+    ['ended partially paid', 'expired', 0, 'partially_paid', notListed],
+    ['finished', 'expired', 0, 'finished', listedAt(5_000)],
+  ])('after an expired one, counts as the README says when it %s', async (_label, first, firstPaid, second, expected) => {
     const context = start();
-    await context.ipn('waiting', 0);
-    await context.ipn('finished', 1, { payment_id: 2, parent_payment_id: 1 });
-    expect(context.boards()).toEqual(listedAt(5_000));
+    await context.ipn(first, firstPaid);
+    await context.ipn(second, 1, { payment_id: 2 });
+    expect(context.boards()).toEqual(expected);
   });
 
   it.each([
-    ['in another coin', { parent_payment_id: 1, pay_currency: 'usdttrc20' }],
-    ['in an unnamed coin', { parent_payment_id: 1, pay_currency: null }],
-    ['for a payment never seen', { parent_payment_id: 7 }],
-  ])('credits nothing for a deposit %s', async (_label, overrides) => {
+    ['of a small sum priced as itself', { pay_amount: 0.02 }, 0.02],
+    ['of the full amount', {}, 2],
+    ['in another coin', { pay_currency: 'usdttrc20' }, 2],
+  ])('is not credited when it is a repeat deposit %s', async (_label, overrides, paid) => {
     const context = start();
-    await context.ipn('waiting', 0);
-    // Sent twice: the refused deposit must not become the recorded payment.
-    for (let delivery = 0; delivery < 2; delivery += 1) await context.ipn('finished', 2, { payment_id: 2, ...overrides });
-    expect(context.alerts).toEqual([]);
-    expect(context.donation()).toMatchObject({ status: 'waiting', nowpaymentsPaymentId: '1' });
+    await context.ipn('partially_paid', 0.02);
+    await context.ipn('finished', paid, { payment_id: 2, parent_payment_id: 1, ...overrides });
+    expect(context.boards()).toEqual(listedAt(100));
+    expect(context.donation()).toMatchObject({ status: 'partially_paid', nowpaymentsPaymentId: '1' });
   });
 
   it('credits nothing when the same payment changes coin', async () => {

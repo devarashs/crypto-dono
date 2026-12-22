@@ -268,7 +268,24 @@ including unpaid**. The same applies to unfinished and partially paid donations
 from before this setting existed: resend their webhook from the NOWPayments
 dashboard to fill in the amount.
 
-If someone pays twice for one donation, only the larger payment counts.
+One donation holds one payment; several are never added up. If a second payment
+is made for the same donation (the donor switched coins, say):
+
+- After a first payment that counts, it takes over only if it has got at least
+  as far and is worth at least as much. Otherwise it is ignored.
+- After a first payment that expired or failed, it counts once it is `finished`.
+  If it ends partially paid it is ignored, even though the money arrived.
+
+A **repeat deposit**, sent to the address of an earlier payment, is never counted
+automatically, because NOWPayments can report one as finished whatever its size.
+The money is still yours: the log has a warning for each, and NOWPayments labels
+them "Re-deposit" in its payments history.
+
+**Updating from a version without this setting:**
+[deploy/preview-credited-amounts.sql](deploy/preview-credited-amounts.sql) shows,
+without changing anything, how many donations will leave the boards and their
+total. If you go back to the old version and later update again, donations that
+finished in between have no received amount either; resend their webhooks too.
 
 ## Deploying
 

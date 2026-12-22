@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,9 @@ import {
   runInTransaction,
 } from '../src/database.ts';
 import { createDonationRepository } from '../src/donations/donation-repository.ts';
+import { donorNameKey } from '../src/donations/donor-name-key.ts';
+import { createLeaderboardQueries } from '../src/donations/leaderboard.ts';
+import { paidInFull } from './support/payments.ts';
 
 describe('openDatabase', () => {
   let directory: string;
@@ -162,12 +165,93 @@ describe('upgrading to credited amounts', () => {
     applyMigrations(database, migrations);
     const update = {
       status: 'partially_paid', paymentId: '1', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1',
-      parentPaymentId: null, received: { amountMinor: 200, currency: 'usd' },
+      received: { numerator: 200n, denominator: 1n, currency: 'usd' },
     } as const;
     expect(createDonationRepository(database).applyPaymentUpdate('p1', update, 'confirmed')).toMatchObject({
       outcome: 'applied',
       alertTriggered: false,
       donation: { creditedMinor: 200 },
+    });
+  });
+});
+
+describe('deploy/preview-credited-amounts.sql', () => {
+  const previewSql = readFileSync(new URL('../deploy/preview-credited-amounts.sql', import.meta.url), 'utf8');
+  const version11 = migrations.filter((migration) => migration.version <= 11);
+
+  it('counts exactly the donations that leave the boards', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'crypto-dono-'));
+    const path = join(directory, 'db.sqlite');
+    const database = new DatabaseSync(path);
+    try {
+      database.exec('PRAGMA journal_mode = WAL');
+      applyMigrations(database, version11);
+      const insert = database.prepare(
+        `INSERT INTO donations (public_id, donor_name, donor_name_key, amount_minor, currency, status, show_on_leaderboard, alert_triggered_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 't', 't')`,
+      );
+      let count = 0;
+      const add = (status: string, amount: number, options: { name?: string; currency?: string; listed?: number; alerted?: string | null } = {}) => {
+        const { name = 'Ann', currency = 'usd', listed = 1, alerted = 't' } = options;
+        insert.run(`p${(count += 1)}`, name, donorNameKey(name), amount, currency, status, listed, alerted);
+      };
+      for (const status of ['finished', 'refunded', 'failed']) add(status, 1);
+      add('partially_paid', 10_000);
+      add('partially_paid', 500);
+      add('confirmed', 700);
+      add('expired', 90);
+      add('confirmed', 300, { currency: 'eur' });
+      add('confirmed', 1, { name: 'Anonymous' });
+      add('confirmed', 1, { listed: 0 });
+      add('confirming', 1, { alerted: null });
+
+      // Read-only beside an open writer, as the file's instructions do.
+      const reader = new DatabaseSync(path, { readOnly: true });
+      const preview = reader.prepare(previewSql).all().map((row) => ({ ...row }));
+      reader.close();
+      expect(preview).toEqual([
+        { currency: 'eur', status: 'all', donations: 1, total_minor: 300 },
+        { currency: 'eur', status: 'confirmed', donations: 1, total_minor: 300 },
+        { currency: 'usd', status: 'all', donations: 4, total_minor: 11_290 },
+        { currency: 'usd', status: 'confirmed', donations: 1, total_minor: 700 },
+        { currency: 'usd', status: 'expired', donations: 1, total_minor: 90 },
+        { currency: 'usd', status: 'partially_paid', donations: 2, total_minor: 10_500 },
+      ]);
+
+      // Listed before the update: the finished one and the four previewed.
+      applyMigrations(database, migrations);
+      expect(createLeaderboardQueries(database).biggest('usd', 100)).toEqual([{ donorName: 'Ann', amountMinor: 1 }]);
+      expect(createLeaderboardQueries(database).biggest('eur', 100)).toEqual([]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('returns no rows when nothing leaves', () => {
+    const database = new DatabaseSync(':memory:');
+    applyMigrations(database, version11);
+    expect(database.prepare(previewSql).all()).toEqual([]);
+  });
+});
+
+describe('after a rollback and a second update', () => {
+  it('a donation finished in between is filled in by resending its IPN', () => {
+    const database = openDatabase(':memory:');
+    const repository = createDonationRepository(database);
+    const { publicId } = repository.create({ donorName: 'Ann', message: '', amountMinor: 500, currency: 'usd' });
+    // What the previous version writes: it does not know credited_minor.
+    database
+      .prepare("UPDATE donations SET status = 'finished', nowpayments_payment_id = '1', pay_currency = 'ltc', alert_triggered_at = 't' WHERE public_id = ?")
+      .run(publicId);
+    applyMigrations(database, migrations);
+    expect(repository.findByPublicId(publicId)?.creditedMinor).toBeNull();
+
+    const resent = { status: 'finished', paymentId: '1', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() } as const;
+    expect(repository.applyPaymentUpdate(publicId, resent, 'confirmed')).toMatchObject({
+      outcome: 'applied',
+      alertTriggered: false,
+      donation: { creditedMinor: 500 },
     });
   });
 });

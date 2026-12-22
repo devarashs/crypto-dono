@@ -1,4 +1,4 @@
-/** The amount fields of a payment update for tests that are not about amounts: enough for any donation. */
+/** The amount received in a payment update, for tests that are not about amounts: enough for any donation. */
 export function paidInFull(currency = 'usd') {
-  return { parentPaymentId: null, received: { amountMinor: Number.MAX_SAFE_INTEGER, currency } };
+  return { received: { numerator: BigInt(Number.MAX_SAFE_INTEGER), denominator: 1n, currency } };
 }

@@ -64,8 +64,6 @@ export type PaymentUpdate = {
   readonly invoiceId: string | null;
   readonly payCurrency: string | null;
   readonly actuallyPaid: string | null;
-  /** Set on a repeat or wrong-asset deposit: the payment it was sent to. */
-  readonly parentPaymentId: string | null;
   /** The value that arrived, or `null` when the IPN did not say. */
   readonly received: ReceivedAmount | null;
 };
@@ -77,9 +75,9 @@ export type PaymentUpdateResult =
   /** Older than what is already recorded, e.g. a delayed retry. Nothing changed. */
   | { readonly outcome: 'stale'; readonly donation: Donation }
   /**
-   * About a second payment that cannot replace the one recorded: it is worth
-   * less, came to nothing, or arrived in another coin so its amounts cannot be
-   * compared. Nothing changed. A row holds one payment, so they are not added up.
+   * A second payment that cannot replace the one recorded: it is worth
+   * less or came to nothing. Or the recorded payment changed coin, so its amounts
+   * cannot be compared. Nothing changed. A row holds one payment; they are not added up.
    */
   | { readonly outcome: 'other-payment'; readonly donation: Donation }
   | { readonly outcome: 'applied'; readonly donation: Donation; readonly alertTriggered: boolean };
@@ -231,12 +229,14 @@ export function createDonationRepository(database: Database, now: () => Date = (
         }
 
         const samePayment = current.nowpaymentsPaymentId === update.paymentId;
-        const reportedCredit = creditFor(current, update.received, tolerancePercent);
+        // An IPN with no usable amount, or 0, does not undo what this payment already showed.
+        const knownCredit = samePayment ? current.creditedMinor : null;
+        const received = knownCredit !== null && update.received?.numerator === 0n ? null : update.received;
+        const reportedCredit = creditFor(current, received, tolerancePercent);
         if (!canReplacePayment(current, update, reportedCredit ?? 0)) {
           return { outcome: 'other-payment', donation: current } as const;
         }
-        // An IPN without usable amounts does not undo what this payment already showed.
-        const credited = reportedCredit ?? (samePayment ? current.creditedMinor : null);
+        const credited = reportedCredit ?? knownCredit;
 
         const timestamp = now().toISOString();
         const alertTriggered =
@@ -317,18 +317,16 @@ export function createDonationRepository(database: Database, now: () => Date = (
 
 /** Whether an update may overwrite the payment recorded on the donation. */
 function canReplacePayment(current: Donation, update: PaymentUpdate, credit: number): boolean {
-  const samePayment = current.nowpaymentsPaymentId === update.paymentId;
-  const isRepeatDeposit = update.parentPaymentId !== null && !samePayment;
-  if (isRepeatDeposit && update.parentPaymentId !== current.nowpaymentsPaymentId) return false;
-  // A wrong-asset deposit: its coin amount may be measured against a price in
-  // the original coin, which would make a small sum look like a large one.
-  if (samePayment || isRepeatDeposit) {
-    const known = current.payCurrency?.toLowerCase();
-    const reported = update.payCurrency?.toLowerCase();
-    const bothKnown = known !== undefined && reported !== undefined;
-    if (bothKnown ? known !== reported : isRepeatDeposit) return false;
+  if (current.nowpaymentsPaymentId === update.paymentId) {
+    // A payment whose coin changed received the wrong asset. Its amount may be
+    // measured against a price in the first coin, making a small sum look large.
+    return (
+      current.payCurrency === null ||
+      update.payCurrency === null ||
+      current.payCurrency.toLowerCase() === update.payCurrency.toLowerCase()
+    );
   }
-  if (samePayment || (current.creditedMinor ?? 0) === 0 || isUnpaidOutcome(current.status)) return true;
+  if ((current.creditedMinor ?? 0) === 0 || isUnpaidOutcome(current.status)) return true;
   return !isUnpaidOutcome(update.status) && credit >= (current.creditedMinor ?? 0);
 }
 

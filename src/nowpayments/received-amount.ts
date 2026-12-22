@@ -21,16 +21,19 @@ export type PaymentAmounts = {
   readonly actuallyPaid: string | null;
 };
 
+/**
+ * The value received, in minor units, as the exact fraction numerator ÷ denominator.
+ * Left unrounded so it can be compared before anything is rounded away.
+ */
 export type ReceivedAmount = {
-  readonly amountMinor: number;
+  readonly numerator: bigint;
+  /** Always above zero. */
+  readonly denominator: bigint;
   /** Lower-case ISO 4217 code. */
   readonly currency: string;
 };
 
 /**
- * Exact integer arithmetic, rounded down to a whole minor unit so the result
- * never exceeds what arrived.
- *
  * @returns `null` when the amounts are missing, malformed or cannot be a price,
  *   so callers cannot mistake "not known" for a figure.
  */
@@ -48,9 +51,8 @@ export function receivedAmount(amounts: PaymentAmounts): ReceivedAmount | null {
   }
   const numerator = price.digits * paid.digits * 10n ** BigInt(fractionDigits + due.scale);
   const denominator = due.digits * 10n ** BigInt(price.scale + paid.scale);
-  const amountMinor = numerator / denominator;
-  if (amountMinor > BigInt(Number.MAX_SAFE_INTEGER)) return null;
-  return { amountMinor: Number(amountMinor), currency: amounts.priceCurrency.toLowerCase() };
+  if (numerator / denominator > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return { numerator, denominator, currency: amounts.priceCurrency.toLowerCase() };
 }
 
 /**

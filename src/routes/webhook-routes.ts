@@ -92,6 +92,7 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
     const payload = parsed.data;
     const logContext = {
       paymentId: payload.payment_id,
+      parentPaymentId: payload.parent_payment_id,
       invoiceId: payload.invoice_id,
       donationId: payload.order_id,
       status: payload.payment_status,
@@ -100,6 +101,15 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
 
     if (!isPaymentStatus(payload.payment_status)) {
       request.log.warn(logContext, 'Ignoring IPN with an unrecognised payment status');
+      return reply.code(200).send({ ok: true });
+    }
+    if (payload.parent_payment_id !== null) {
+      // A repeat or wrong-asset deposit, sent to the address of an earlier payment.
+      // It is valued at the rate of the day and can be "finished" at any size, so
+      // it says nothing about the price asked. NOWPayments advises against acting
+      // on one automatically (their API docs, "Repeated Deposits and Wrong-Asset
+      // Deposits"). Logged for the streamer to handle.
+      request.log.warn(logContext, 'Not crediting a repeat deposit; handle it by hand');
       return reply.code(200).send({ ok: true });
     }
     if (payload.order_id === null || payload.order_id === undefined || payload.order_id === '') {
@@ -116,7 +126,6 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
         invoiceId: payload.invoice_id,
         payCurrency: payload.pay_currency ?? null,
         actuallyPaid: payload.actually_paid,
-        parentPaymentId: payload.parent_payment_id,
         received: receivedAmount({
           priceAmount: payload.price_amount,
           priceCurrency: payload.price_currency ?? null,
