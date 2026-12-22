@@ -39,6 +39,7 @@ import { registerSoundboardRoutes } from './routes/soundboard-routes.ts';
 import { publicPagePolicy } from './web/content-security-policy.ts';
 import { registerWebhookRoutes } from './routes/webhook-routes.ts';
 import { createRequestSerializer } from './web/request-log.ts';
+import { withoutTrailingSlashes } from './web/trailing-slash.ts';
 import type { AlertSpeech } from './tts/alert-speech.ts';
 import { renderErrorPage } from './web/pages.ts';
 
@@ -132,7 +133,7 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
     if (request.method !== 'GET' && request.method !== 'HEAD') return;
     const [path = '', query] = request.url.split('?', 2);
     if (path.length > 1 && path.endsWith('/')) {
-      const trimmed = path.replace(/\/+$/, '') || '/';
+      const trimmed = withoutTrailingSlashes(path);
       // A leading "//" would make the Location a different host.
       if (trimmed.startsWith('//')) return;
       return reply.redirect(query === undefined ? trimmed : `${trimmed}?${query}`, 301);
