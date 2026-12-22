@@ -103,7 +103,8 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
       request.log.warn(logContext, 'Ignoring IPN with an unrecognised payment status');
       return reply.code(200).send({ ok: true });
     }
-    if (payload.parent_payment_id !== null) {
+    // 0, or the payment's own id, is another way of saying it has no parent.
+    if (![null, '0', payload.payment_id].includes(payload.parent_payment_id)) {
       // A repeat or wrong-asset deposit, sent to the address of an earlier payment.
       // It is valued at the rate of the day and can be "finished" at any size, so
       // it says nothing about the price asked. NOWPayments advises against acting

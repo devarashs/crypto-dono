@@ -258,6 +258,20 @@ describe('a second payment for the same donation', () => {
     expect(context.boards()).toEqual(expected);
   });
 
+  it.each([0, '0', 1, '1'])('is not mistaken for a repeat deposit with parent id %j on payment 1', async (parentId) => {
+    const context = start();
+    await context.ipn('confirmed', 1, { parent_payment_id: parentId });
+    expect(context.alerts).toMatchObject([{ amount: '$50.00' }]);
+    expect(context.boards()).toEqual(listedAt(5_000));
+  });
+
+  it('is not credited with a real parent id, even as the first callback seen', async () => {
+    const context = start();
+    await context.ipn('finished', 2, { payment_id: 2, parent_payment_id: 1 });
+    expect(context.alerts).toEqual([]);
+    expect(context.donation()).toMatchObject({ status: 'created', creditedMinor: null });
+  });
+
   it.each([
     ['of a small sum priced as itself', { pay_amount: 0.02 }, 0.02],
     ['of the full amount', {}, 2],
