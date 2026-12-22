@@ -129,13 +129,46 @@ describe('live dashboard', () => {
     expect(otherStream.response.readableEnded).toBe(!otherSessionStaysOpen);
   });
 
-  it('closes a stream left open past the longest a session may last', async () => {
+  /** A dashboard left open, with a clock that also fires its heartbeat. */
+  async function openDashboard() {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     build();
-    const stream = await openStream(await signIn());
+    const cookie = await signIn();
+    const stream = await openStream(cookie);
+    const passDays = (days: number) => {
+      vi.setSystemTime(Date.now() + days * 24 * 60 * 60 * 1000);
+      vi.advanceTimersByTime(15_000);
+    };
+    return { cookie, stream, passDays };
+  }
+
+  async function visit(cookie: string) {
+    expect((await app.inject({ method: 'GET', url: '/admin', headers: { cookie } })).statusCode).toBe(200);
+  }
+
+  it('closes a stream left open past the longest a session may last', async () => {
+    const { cookie, stream, passDays } = await openDashboard();
+    for (let day = 10; day < 90; day += 10) {
+      passDays(10);
+      await visit(cookie);
+    }
+    expect(stream.response.readableEnded).toBe(false);
     const ended = new Promise((resolve) => stream.response.once('end', () => resolve(true)));
-    vi.setSystemTime(Date.now() + 90 * 24 * 60 * 60 * 1000);
-    vi.advanceTimersByTime(15_000);
+    passDays(10);
+    expect(await ended).toBe(true);
+  });
+
+  it('closes a stream after 14 days without a visit, counted from the latest one', async () => {
+    const { cookie, stream, passDays } = await openDashboard();
+    passDays(13);
+    await visit(cookie);
+    passDays(13);
+    // Time for a wrongly closed stream to arrive.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(stream.response.readableEnded).toBe(false);
+
+    const ended = new Promise((resolve) => stream.response.once('end', () => resolve(true)));
+    passDays(2);
     expect(await ended).toBe(true);
   });
 

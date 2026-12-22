@@ -33,7 +33,7 @@ export type LiveDashboardDependencies = {
 /** The admin session, as the dashboard's long-lived stream needs it. */
 export type LiveDashboardAccess = {
   readonly requireAdmin: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
-  /** Whether the session the request came with is still within its limits. */
+  /** Whether the session the request came with still exists and is within its limits. */
   readonly isSignedIn: (request: FastifyRequest) => boolean;
   /** Has `close` called when the request's session is signed out. Returns how to stop that. */
   readonly trackStream: (request: FastifyRequest, close: () => void) => () => void;

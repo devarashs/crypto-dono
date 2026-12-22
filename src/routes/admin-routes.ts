@@ -363,7 +363,16 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
 
   registerLiveDashboardRoutes(app, { ...dependencies.dashboard, donations }, {
     requireAdmin,
-    isSignedIn: (request) => sessionPolicy.isValid(request.session.admin),
+    isSignedIn: (request) => {
+      // Read afresh: the request holds the session as it was when the stream
+      // opened, and visits since then may have extended it. The store leaves out
+      // one that has run out, and calls back at once.
+      let signedIn = false;
+      sessionStore.get(request.session.sessionStoreId, (_error, session) => {
+        signedIn = sessionPolicy.isValid(session?.admin);
+      });
+      return signedIn;
+    },
     trackStream: (request, close) => {
       openStreams.set(close, request.session.sessionStoreId);
       return () => openStreams.delete(close);
