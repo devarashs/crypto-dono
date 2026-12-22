@@ -92,17 +92,26 @@ jobs:
             echo "the replaced Caddy image is still there" && exit 1
           fi
 
-          # A version that does not build is rolled back, and the site keeps working.
+          # A bad version is rolled back, and the site keeps working.
           deployed="$(git rev-parse HEAD)"
+          expect_rollback() {
+            git commit -qam "$1"
+            git push -qf origin main
+            git reset -q --hard "$deployed"
+            if sh deploy/update.sh > update.log 2>&1; then
+              cat update.log && echo "expected the deploy to fail" && exit 1
+            fi
+            cat update.log
+            test "$(git rev-parse HEAD)" = "$deployed"
+            curl -fsSk --retry 5 --retry-connrefused https://localhost/healthz
+          }
           echo 'RUN false' >> Dockerfile
-          git commit -qam "A version that does not build"
-          git push -q origin main
-          git reset -q --hard "$deployed"
-          if sh deploy/update.sh; then
-            echo "expected the deploy to fail" && exit 1
-          fi
-          test "$(git rev-parse HEAD)" = "$deployed"
-          curl -fsSk https://localhost/healthz
+          expect_rollback "A version that does not build"
+
+          # Caught before Caddy restarts, not by waiting for it to come back.
+          echo 'not a Caddyfile {' >> deploy/Caddyfile
+          expect_rollback "A version with a broken Caddyfile"
+          grep "The new Caddyfile is not valid" update.log
 
   # Deploys main to the server once both checks pass. Configured per repository:
   #   variables: DEPLOY_HOST (server address), DEPLOY_KNOWN_HOSTS (its SSH host key)
