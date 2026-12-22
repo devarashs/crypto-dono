@@ -123,15 +123,10 @@ and Share Tech Mono, hard corners, neon grid and scanlines).
 
 ## Phase 6 — Production
 
-- [x] 16. The service runs on an always-on AWS Lightsail instance (Ubuntu 24.04,
-      $7 plan, 1 GB RAM, paid from AWS promotional credit) at a Cloudflare-managed
-      subdomain, behind Caddy for automatic HTTPS, with Piper, a swap file, a
-      nightly database backup, and an AWS budget alert.
-      Verified 2026-10-11: live at https://dono.devarash.icu, and the streamer made
-      a real donation that alerted on stream end to end.
-      Considered and deferred (2026-10-11): Cloudflare Tunnel in front, with ports
-      80/443 closed, to remove the bandwidth-overage risk from floods. Revisit if
-      traffic or the bill ever looks wrong.
+- [x] 16. The service runs on an always-on small server, behind Caddy for
+      automatic HTTPS, with Piper and a nightly database backup.
+      Verified 2026-10-11: the streamer made a real donation that alerted on
+      stream end to end.
       The deploy is reproducible from files in deploy/ and the guide in
       deploy/README.md.
 - [x] 17. Pushing to main deploys automatically once CI passes: GitHub Actions
@@ -339,13 +334,9 @@ YouTube is not pursued. Layouts adapt instead of assuming several platforms.
 
 ## Phase 15 — New server
 
-- [x] 43. Moved off AWS (2026-11-05): the Lightsail instance was gone, so the
-      new server (Ubuntu 24.04, 1 GB, 144.172.99.102) started fresh: a key-only
-      `ubuntu` user (no passwords, no root logins), ufw allowing 22/80/443,
-      2 GB swap, unattended upgrades, Docker from Docker's repository, the
-      nightly backup, and a deploy key restricted to deploy/update.sh. The
-      domain was repointed in Cloudflare, so NOWPayments, Twitch and OBS
-      links are unchanged; donation history and saved chat did not survive.
+- [x] 43. Moved to a new server (2026-11-05), set up from deploy/README.md. The
+      address is the same, so NOWPayments, Twitch and OBS links are unchanged;
+      donation history and saved chat did not survive.
       Verified: HTTPS with a Let's Encrypt certificate, the admin page, a
       manual backup, and an automatic deploy from GitHub.
 

@@ -156,12 +156,14 @@ One-time setup:
    the client asks for, the server runs the update script.
 3. In the GitHub repository, Settings → Secrets and variables → Actions:
    - secret `DEPLOY_SSH_KEY`: the contents of `deploy_key` (the private half);
-   - variable `DEPLOY_KNOWN_HOSTS`: the output of
+   - secret `DEPLOY_KNOWN_HOSTS`: the output of
      `ssh-keyscan -t ed25519 <server-ip>`. Compare its fingerprint
      (`ssh-keygen -lf`) with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
      on the server before trusting it;
-   - variable `DEPLOY_HOST`: the server's IP or hostname. Set this last: the job
-     stays off until it exists.
+   - secret `DEPLOY_HOST`: the server's IP or hostname. As secrets, both are
+     masked in the run's log, which is public in a public repository;
+   - variable `DEPLOY_ENABLED`: `true`. Set this last: the job stays off until
+     it exists.
 4. Delete `deploy_key` from your machine.
 
 To deploy by hand instead, or to retry: `sh deploy/update.sh` on the server.
