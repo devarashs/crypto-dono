@@ -38,6 +38,7 @@ import { registerOverlayRoutes } from './routes/overlay-routes.ts';
 import { registerSoundboardRoutes } from './routes/soundboard-routes.ts';
 import { publicPagePolicy } from './web/content-security-policy.ts';
 import { registerWebhookRoutes } from './routes/webhook-routes.ts';
+import { createRequestSerializer } from './web/request-log.ts';
 import type { AlertSpeech } from './tts/alert-speech.ts';
 import { renderErrorPage } from './web/pages.ts';
 
@@ -63,6 +64,8 @@ export type AppDependencies = {
   /** Present when Kick is configured: its API client and where its signing key comes from. */
   readonly kick?: { readonly api: KickApi; readonly publicKey: KickPublicKeySource };
   readonly nowPayments: NowPaymentsClient;
+  /** Where log lines go; standard output when absent. */
+  readonly logStream?: { write(line: string): void };
   /** Receives each donation's alert once, and fans it out to connected overlays. */
   readonly alertHub: AlertHub;
   /** Speech for alerts; omitted when text-to-speech is not configured. */
@@ -103,7 +106,11 @@ const securityHeaders = {
  */
 export function buildApp(config: Config, dependencies: AppDependencies): FastifyInstance {
   const app = Fastify({
-    logger: { level: config.logLevel },
+    logger: {
+      level: config.logLevel,
+      serializers: { req: createRequestSerializer(config.overlayToken) },
+      ...(dependencies.logStream !== undefined && { stream: dependencies.logStream }),
+    },
     // Behind a tunnel or reverse proxy the client address arrives in
     // X-Forwarded-For; trusting it is what makes per-viewer rate limits work.
     // Exposed directly to the internet without a proxy, a client could spoof it

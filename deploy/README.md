@@ -159,4 +159,5 @@ Database migrations run automatically on start. Take a backup first
 | Browser cannot connect | Lightsail firewall has 80 and 443 open; DNS points at the static IP (`dig +short dono.example.com`) |
 | Certificate errors | `docker compose logs caddy`. With Cloudflare, the record must be DNS only (grey) while the first certificate is issued |
 | Service exits on start | `docker compose logs crypto-dono` lists every invalid `.env` setting |
+| An automatic deploy failed | The app's logs from that moment: `~/crypto-dono-failed-deploy-<time>.log` on the server |
 | Everything is slow | `free -h`: swap should exist; if it is always full, move to the 1 GB plan |
