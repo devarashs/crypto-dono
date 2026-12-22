@@ -26,6 +26,7 @@ import { createSubscriptionHealth } from './platforms/subscription-health.ts';
 import { twitchWebhookPath } from './routes/twitch-webhook-routes.ts';
 import { createKickPublicKeySource } from './kick/kick-public-key.ts';
 import { createNowPaymentsClient } from './nowpayments/nowpayments-client.ts';
+import { shortDonationId } from './web/request-log.ts';
 
 function loadConfigOrExit() {
   try {
@@ -125,7 +126,7 @@ const app = buildApp(config, {
   ...(config.tts !== null && {
     alertSpeech: createAlertSpeech({
       synthesize: createPiperClient({ baseUrl: config.tts.url }).synthesize,
-      onError: (error, alertId) => app.log.warn({ err: error, alertId }, 'Text-to-speech failed; alert shown without speech'),
+      onError: (error, alertId) => app.log.warn({ err: error, alertId: shortDonationId(alertId) }, 'Text-to-speech failed; alert shown without speech'),
     }),
   }),
 });

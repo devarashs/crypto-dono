@@ -17,6 +17,7 @@ import {
 } from '../donations/donation-repository.ts';
 import { verifyIpnSignature } from '../nowpayments/ipn-signature.ts';
 import { nowPaymentsWebhookPath } from './donation-routes.ts';
+import { shortDonationId } from '../web/request-log.ts';
 
 export type WebhookRouteDependencies = {
   readonly config: Config;
@@ -81,7 +82,7 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
     const logContext = {
       paymentId: payload.payment_id,
       invoiceId: payload.invoice_id,
-      donationId: payload.order_id,
+      donationId: shortDonationId(payload.order_id),
       status: payload.payment_status,
       signatureVariant,
     };
