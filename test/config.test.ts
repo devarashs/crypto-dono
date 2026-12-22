@@ -20,11 +20,33 @@ function configErrorFor(environment: Record<string, string | undefined>): Config
 }
 
 describe('loadConfig', () => {
+  describe('TRUST_PROXY', () => {
+    it.each([
+      ['off', []],
+      ['OFF', []],
+      ['', ['loopback', 'linklocal', 'uniquelocal']],
+      ['loopback, 203.0.113.10,100.64.0.0/10', ['loopback', '203.0.113.10', '100.64.0.0/10']],
+      ['2001:db8::/32,::1', ['2001:db8::/32', '::1']],
+    ])('reads "%s"', (value, expected) => {
+      expect(loadConfig({ ...minimalEnvironment, TRUST_PROXY: value }).trustedProxies).toEqual(expected);
+    });
+
+    it.each(['true', '1', 'caddy', '10.0.0.0/0', '10.0.0.0/33', '::/0', '10.0.0.0/8/8', '10.0.0.0/', 'off,loopback'])(
+      'refuses "%s"',
+      (value) => {
+        expect(configErrorFor({ ...minimalEnvironment, TRUST_PROXY: value }).issues).toEqual([
+          expect.stringMatching(/^TRUST_PROXY: .*must be "off"/),
+        ]);
+      },
+    );
+  });
+
   it('applies defaults when only required variables are set', () => {
     expect(loadConfig(minimalEnvironment)).toEqual({
       host: '0.0.0.0',
       port: 3000,
       logLevel: 'info',
+      trustedProxies: ['loopback', 'linklocal', 'uniquelocal'],
       publicBaseUrl: 'https://dono.example.com',
       databasePath: 'data/crypto-dono.sqlite',
       streamerName: '',

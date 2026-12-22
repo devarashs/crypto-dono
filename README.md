@@ -257,10 +257,18 @@ NOWPayments retries a webhook that fails (how often is set in its dashboard,
 under Instant payment notifications), and you can resend one by hand from the
 dashboard, so an alert can still arrive once the service is back.
 
-**Run it behind a reverse proxy or tunnel, never with its port open directly to
-the internet.** The service trusts the `X-Forwarded-For` and `X-Forwarded-Proto`
-headers that a proxy sets. Exposed directly, a visitor could forge them to get
-around the rate limits.
+**Run it behind a reverse proxy or tunnel**, which also provides HTTPS. The proxy
+tells the service each visitor's address, which the rate limits count by, and
+`TRUST_PROXY` says which proxies to believe:
+
+| Setup | `TRUST_PROXY` |
+| --- | --- |
+| Caddy from [deploy/](deploy/README.md), or a Cloudflare Tunnel on the same machine or Docker network | leave empty |
+| A proxy with a public or shared (`100.64.0.0/10`) address, as on some platforms | its address or range |
+| No proxy, visitors connect directly | `off` |
+
+If the setting misses your proxy, all visitors share one rate limit and the admin
+cookie is not marked Secure. The service logs the list when it starts.
 
 ### Your streaming PC, with a Cloudflare Tunnel
 
@@ -288,7 +296,8 @@ HTTPS, a swap file so 512 MB is enough, and a nightly database backup.
 ### A platform (Railway, Fly.io, Render, ...)
 
 Deploy the `Dockerfile`, set the variables from `.env.example` in the platform's
-settings, and attach a **persistent volume at `/app/data`**. Without it, your
+settings, and attach a **persistent volume at `/app/data`**. If the platform's
+proxy does not connect from a private address, set `TRUST_PROXY` to its range. Without it, your
 donation history is lost on every deploy.
 
 ## Backups

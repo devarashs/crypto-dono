@@ -113,10 +113,11 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
       ...(dependencies.logStream !== undefined && { stream: dependencies.logStream }),
     },
     // Behind a tunnel or reverse proxy the client address arrives in
-    // X-Forwarded-For; trusting it is what makes per-viewer rate limits work.
-    // Exposed directly to the internet without a proxy, a client could spoof it
-    // to dodge the limit, which is why the README recommends a proxy or tunnel.
-    trustProxy: true,
+    // X-Forwarded-For, which per-viewer rate limits need. It is believed only
+    // from the proxies in TRUST_PROXY: the client is the last address in the
+    // header that is not one of them, so anything a visitor puts in front of it
+    // is ignored.
+    trustProxy: config.trustedProxies.length > 0 && [...config.trustedProxies],
     // Generous for a three-field form, small enough to refuse junk early.
     bodyLimit: 16 * 1024,
     // An overlay's event stream never ends by itself, so without this a shutdown

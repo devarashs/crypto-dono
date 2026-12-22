@@ -16,7 +16,8 @@ headroom for image builds, and a nightly database backup.
   **HTTP (80)** and **HTTPS (443)**. Nothing else; port 3000 stays closed.
 - **DNS.** An **A record** for your subdomain (e.g. `dono.example.com`)
   pointing at the static IP. On Cloudflare, set it to **DNS only** (grey cloud)
-  until Caddy has its certificate; you can turn the proxy on afterwards.
+  until Caddy has its certificate. To turn the proxy on afterwards, first follow
+  [Cloudflare's proxy in front](#cloudflares-proxy-in-front-optional).
 - **Lightsail snapshots.** Instance → Snapshots → enable automatic snapshots.
   The nightly backup below lives on the same disk; snapshots protect against
   losing the whole instance.
@@ -109,6 +110,30 @@ are deleted.
   `PUBLIC_BASE_URL`, so nothing changes in their dashboard.
 - **OBS**: Browser Source URL `https://dono.example.com/overlay/<OVERLAY_TOKEN>`.
 - Send a test alert from `https://dono.example.com/overlay/<OVERLAY_TOKEN>/test`.
+
+## Cloudflare's proxy in front (optional)
+
+With the orange cloud on, visitors reach Caddy through Cloudflare. Caddy then has
+to be told to take the visitor's address from Cloudflare, or everyone behind the
+same Cloudflare server shares one rate limit. In `deploy/Caddyfile`, add this at
+the top, with every range from <https://www.cloudflare.com/ips/>:
+
+```
+{
+	servers {
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 # ...and the rest
+		trusted_proxies_strict
+	}
+}
+```
+
+and this inside `reverse_proxy`, so the app receives that one address:
+
+```
+		header_up X-Forwarded-For {client_ip}
+```
+
+Leave `TRUST_PROXY` empty: the app still only talks to Caddy.
 
 ## Automatic deploys from GitHub (optional)
 

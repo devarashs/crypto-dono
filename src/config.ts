@@ -6,6 +6,7 @@
  * documented list of variables lives in `.env.example`; keep the two in sync.
  */
 import { readFileSync, statSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { extname, resolve } from 'node:path';
 import { z } from 'zod';
 import { alertThresholdStatuses, type AlertThresholdStatus } from './donations/payment-status.ts';
@@ -56,12 +57,46 @@ const isKnownCurrency = (code: string) => {
   }
 };
 
+/** Address ranges that TRUST_PROXY accepts by name; Fastify knows the same names. */
+const namedProxyRanges = ['loopback', 'linklocal', 'uniquelocal'];
+
+function isProxyAddress(entry: string): boolean {
+  if (namedProxyRanges.includes(entry)) return true;
+  const [address = '', prefix, ...rest] = entry.split('/');
+  const version = isIP(address);
+  if (version === 0 || rest.length > 0) return false;
+  if (prefix === undefined) return true;
+  // Not /0: trusting every address is the same as believing any visitor.
+  return /^\d{1,3}$/.test(prefix) && Number(prefix) >= 1 && Number(prefix) <= (version === 4 ? 32 : 128);
+}
+
 const environmentSchema = z.object({
   HOST: z.preprocess(emptyAsUnset, z.string().default('0.0.0.0')),
   PORT: z.preprocess(emptyAsUnset, z.coerce.number().int().min(1).max(65535).default(3000)),
   LOG_LEVEL: z.preprocess(
     emptyAsUnset,
     z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+  ),
+  // Whose X-Forwarded-* headers to believe: "off", or a list of addresses and
+  // ranges. The default covers a proxy or tunnel on the same machine or private
+  // network, such as Caddy in Docker.
+  TRUST_PROXY: z.preprocess(
+    emptyAsUnset,
+    z
+      .string()
+      .default(namedProxyRanges.join(','))
+      .transform((list) =>
+        list.trim().toLowerCase() === 'off'
+          ? []
+          : list
+              .split(',')
+              .map((entry) => entry.trim().toLowerCase())
+              .filter((entry) => entry !== ''),
+      )
+      .refine(
+        (entries) => entries.every(isProxyAddress),
+        `must be "off", or a comma-separated list of proxy addresses, ranges such as 10.0.0.0/8, or ${namedProxyRanges.join(', ')}`,
+      ),
   ),
   // The address viewers and NOWPayments reach this service on. Used to build the
   // webhook URL and checkout redirects, so it must be the public origin, not the
@@ -236,6 +271,8 @@ export type Config = {
   readonly host: string;
   readonly port: number;
   readonly logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
+  /** Proxies whose X-Forwarded-* headers are believed; empty for none. */
+  readonly trustedProxies: readonly string[];
   /** Public origin without a trailing slash, e.g. `https://dono.example.com`. */
   readonly publicBaseUrl: string;
   readonly databasePath: string;
@@ -458,6 +495,7 @@ export function loadConfig(
     host: variables.HOST,
     port: variables.PORT,
     logLevel: variables.LOG_LEVEL,
+    trustedProxies: variables.TRUST_PROXY,
     publicBaseUrl: variables.PUBLIC_BASE_URL,
     databasePath: variables.DATABASE_PATH,
     streamerName: variables.STREAMER_NAME,

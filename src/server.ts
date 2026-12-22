@@ -149,6 +149,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 await app.listen({ host: config.host, port: config.port });
 app.log.info(`Public address: ${config.publicBaseUrl}`);
+app.log.info(`Trusted proxies: ${config.trustedProxies.length === 0 ? 'none' : config.trustedProxies.join(', ')}`);
 app.log.info(`Database: ${config.databasePath}`);
 app.log.info(`NOWPayments: ${config.nowPayments.sandbox ? 'sandbox' : 'production'}`);
 app.log.info(`Text-to-speech: ${config.tts === null ? 'off' : config.tts.url}`);
