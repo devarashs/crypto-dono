@@ -12,8 +12,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -24,7 +24,7 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the service image
         run: docker build -t crypto-dono:ci .
       - name: Refuses to start without configuration
@@ -45,8 +45,17 @@ jobs:
           done
           docker logs ci
           exit 1
-      - name: Build the optional Piper image
-        run: docker build -t crypto-dono-piper:ci piper
+      # The same commands as deploy/update.sh, so a base image that is missing or
+      # does not build is caught here. Includes Caddy and the optional Piper.
+      - name: Fetch and build every production image
+        env:
+          COMPOSE_FILE: docker-compose.yml:deploy/compose.production.yml
+          COMPOSE_PROFILES: tts
+          DOMAIN: example.com
+        run: |
+          touch .env
+          docker compose pull --ignore-buildable
+          docker compose build --pull
 
   # Deploys main to the server once both checks pass. Configured per repository:
   #   variables: DEPLOY_HOST (server address), DEPLOY_KNOWN_HOSTS (its SSH host key)

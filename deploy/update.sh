@@ -5,7 +5,7 @@
 #
 #   1. Back up the database (an update may carry a migration).
 #   2. Fast-forward to origin/main; refuse if the server's checkout has diverged.
-#   3. Rebuild and restart.
+#   3. Fetch current base images, rebuild and restart.
 #   4. Wait for the app to answer its health check.
 #   5. If it does not, return to the previous commit and rebuild that, then fail
 #      loudly so the GitHub run shows red.
@@ -66,7 +66,10 @@ wait_until_healthy() {
   return 1
 }
 
-if docker compose up -d --build --remove-orphans && wait_until_healthy; then
+# Docker reuses the images it already has unless told to look for newer ones.
+# The rollback below does not look: it should work even if the registry is down.
+if docker compose pull --ignore-buildable && docker compose build --pull &&
+  docker compose up -d --remove-orphans && wait_until_healthy; then
   # Old images pile up with every build; the disk is small.
   docker image prune -f >/dev/null
   log "Deployed $(git log -1 --format='%h %s')."
