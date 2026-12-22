@@ -5,8 +5,8 @@
 #
 #   1. Back up the database (an update may carry a migration).
 #   2. Fast-forward to origin/main; refuse if the server's checkout has diverged.
-#   3. Fetch current base images, rebuild and restart.
-#   4. Wait for the app to answer its health check, and Caddy to run.
+#   3. Fetch current base images, rebuild and restart, Caddy included.
+#   4. Wait for the app to answer its health check.
 #   5. If it does not, return to the previous commit and rebuild that, then fail
 #      loudly so the GitHub run shows red.
 #
