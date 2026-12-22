@@ -30,6 +30,15 @@ export type LiveDashboardDependencies = {
   readonly streamStatus?: Pick<StreamStatusPoller, 'current' | 'refresh'>;
 };
 
+/** The admin session, as the dashboard's long-lived stream needs it. */
+export type LiveDashboardAccess = {
+  readonly requireAdmin: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  /** Whether the session the request came with is still within its limits. */
+  readonly isSignedIn: (request: FastifyRequest) => boolean;
+  /** Has `close` called when the request's session is signed out. Returns how to stop that. */
+  readonly trackStream: (request: FastifyRequest, close: () => void) => () => void;
+};
+
 /** How much history the page starts with. */
 const snapshotSize = 50;
 const heartbeatIntervalMs = 15_000;
@@ -37,7 +46,7 @@ const heartbeatIntervalMs = 15_000;
 export function registerLiveDashboardRoutes(
   app: FastifyInstance,
   dependencies: LiveDashboardDependencies,
-  requireAdmin: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>,
+  { requireAdmin, isSignedIn, trackStream }: LiveDashboardAccess,
 ): void {
   const { hub, donations, eventLog, eventTemplates, streamStatus, chat } = dependencies;
 
@@ -94,10 +103,22 @@ export function registerLiveDashboardRoutes(
       send({ type: 'status', statuses: streamStatus.current() });
       void streamStatus.refresh();
     }
-    const heartbeat = setInterval(() => response.write(': heartbeat\n\n'), heartbeatIntervalMs);
-    request.raw.on('close', () => {
+    // The session is checked when the stream opens; a stream can stay open for
+    // days, so it also ends when its session does.
+    const heartbeat = setInterval(() => {
+      if (isSignedIn(request)) response.write(': heartbeat\n\n');
+      else close();
+    }, heartbeatIntervalMs);
+    const stopTracking = trackStream(request, close);
+    function cleanUp(): void {
       clearInterval(heartbeat);
       unsubscribe();
-    });
+      stopTracking();
+    }
+    function close(): void {
+      cleanUp();
+      response.end();
+    }
+    request.raw.on('close', cleanUp);
   });
 }

@@ -39,6 +39,8 @@ function expiryOf(session: Session): string {
   return new Date(expires).toISOString();
 }
 
+export type AdminSessionStore = ReturnType<typeof createSqliteSessionStore>;
+
 export function createSqliteSessionStore(database: Database, now: () => Date = () => new Date()) {
   const upsertStatement = database.prepare(`
     INSERT INTO admin_sessions (id_hash, data, expires_at) VALUES (?, ?, ?)
@@ -51,6 +53,7 @@ export function createSqliteSessionStore(database: Database, now: () => Date = (
   `);
   const getStatement = database.prepare('SELECT data, expires_at FROM admin_sessions WHERE id_hash = ?');
   const deleteStatement = database.prepare('DELETE FROM admin_sessions WHERE id_hash = ?');
+  const deleteAllStatement = database.prepare('DELETE FROM admin_sessions');
   const pruneStatement = database.prepare('DELETE FROM admin_sessions WHERE expires_at <= ?');
 
   return {
@@ -106,6 +109,11 @@ export function createSqliteSessionStore(database: Database, now: () => Date = (
       } catch (error) {
         callback(error);
       }
+    },
+
+    /** Signs every browser out. */
+    destroyAll(): void {
+      deleteAllStatement.run();
     },
   };
 }

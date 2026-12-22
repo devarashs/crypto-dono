@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAlertHub } from '../src/alerts/alert-hub.ts';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
@@ -45,6 +45,7 @@ describe('live dashboard', () => {
   }
 
   afterEach(async () => {
+    vi.useRealTimers();
     for (const stream of openStreams.splice(0)) stream.destroy();
     await app.close();
   });
@@ -61,7 +62,7 @@ describe('live dashboard', () => {
   }
 
   async function openStream(cookie: string) {
-    await app.listen({ host: '127.0.0.1', port: 0 });
+    if (!app.server.listening) await app.listen({ host: '127.0.0.1', port: 0 });
     const { port } = app.server.address() as AddressInfo;
     const response = await new Promise<IncomingMessage>((resolve, reject) => {
       httpRequest({ host: '127.0.0.1', port, path: '/admin/live/stream', headers: { cookie } }, resolve).on('error', reject).end();
@@ -110,6 +111,33 @@ describe('live dashboard', () => {
       payload: body,
     });
   }
+
+  it.each([
+    ['/admin/logout', true],
+    ['/admin/logout-everywhere', false],
+  ])('closes open streams on %s', async (url, otherSessionStaysOpen) => {
+    build();
+    const [mine, other] = [await signIn(), await signIn()];
+    const myStream = await openStream(mine);
+    const otherStream = await openStream(other);
+    await Promise.all([myStream.waitFor('chat-snapshot'), otherStream.waitFor('chat-snapshot')]);
+
+    const ended = (response: IncomingMessage) => new Promise((resolve) => response.once('end', () => resolve(true)));
+    const expected = [ended(myStream.response), ...(otherSessionStaysOpen ? [] : [ended(otherStream.response)])];
+    await app.inject({ method: 'POST', url, headers: { cookie: mine } });
+    await Promise.all(expected);
+    expect(otherStream.response.readableEnded).toBe(!otherSessionStaysOpen);
+  });
+
+  it('closes a stream left open past the longest a session may last', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    build();
+    const stream = await openStream(await signIn());
+    const ended = new Promise((resolve) => stream.response.once('end', () => resolve(true)));
+    vi.setSystemTime(Date.now() + 90 * 24 * 60 * 60 * 1000);
+    vi.advanceTimersByTime(15_000);
+    expect(await ended).toBe(true);
+  });
 
   it('requires the admin session for the page and its stream', async () => {
     build();
