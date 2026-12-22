@@ -11,6 +11,7 @@ import {
   readSchemaVersion,
   runInTransaction,
 } from '../src/database.ts';
+import { createDonationRepository } from '../src/donations/donation-repository.ts';
 
 describe('openDatabase', () => {
   let directory: string;
@@ -130,6 +131,44 @@ describe('upgrading to the leaderboard schema', () => {
       ]),
     ).toThrow('backfill broke');
     expect(database.prepare("SELECT name FROM sqlite_master WHERE name = 't'").get()).toBeUndefined();
+  });
+});
+
+describe('upgrading to credited amounts', () => {
+  it('keeps the amount of finished donations and leaves every other one unknown', () => {
+    const database = new DatabaseSync(':memory:');
+    applyMigrations(database, migrations.filter((migration) => migration.version <= 11));
+    const insert = database.prepare(
+      `INSERT INTO donations (public_id, donor_name, amount_minor, currency, status, created_at, updated_at)
+       VALUES (?, 'Ann', 500, 'usd', ?, 't', 't')`,
+    );
+    const statuses = ['finished', 'partially_paid', 'confirmed', 'sending', 'refunded', 'expired'];
+    for (const status of statuses) insert.run(status, status);
+
+    applyMigrations(database, migrations);
+
+    expect(database.prepare('SELECT status, amount_minor, credited_minor FROM donations ORDER BY id').all()).toEqual(
+      statuses.map((status) => ({ status, amount_minor: 500, credited_minor: status === 'finished' ? 500 : null })),
+    );
+  });
+
+  it('fills in an earlier donation when its IPN is sent again, without a second alert', () => {
+    const database = new DatabaseSync(':memory:');
+    applyMigrations(database, migrations.filter((migration) => migration.version <= 11));
+    database.exec(
+      `INSERT INTO donations (public_id, donor_name, amount_minor, currency, status, nowpayments_payment_id, alert_triggered_at, created_at, updated_at)
+       VALUES ('p1', 'Ann', 500, 'usd', 'partially_paid', '1', 't', 't', 't')`,
+    );
+    applyMigrations(database, migrations);
+    const update = {
+      status: 'partially_paid', paymentId: '1', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1',
+      parentPaymentId: null, received: { amountMinor: 200, currency: 'usd' },
+    } as const;
+    expect(createDonationRepository(database).applyPaymentUpdate('p1', update, 'confirmed')).toMatchObject({
+      outcome: 'applied',
+      alertTriggered: false,
+      donation: { creditedMinor: 200 },
+    });
   });
 });
 

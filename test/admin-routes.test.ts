@@ -1,3 +1,4 @@
+import { paidInFull } from './support/payments.ts';
 import { createInMemoryStore } from './support/in-memory-store.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
@@ -47,7 +48,7 @@ function paidDonation(donations: DonationRepository, donorName: string, message 
   const { publicId } = donations.create({ donorName, message, amountMinor: 500, currency: 'usd' });
   donations.applyPaymentUpdate(
     publicId,
-    { status: 'finished', paymentId: `p-${donorName}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+    { status: 'finished', paymentId: `p-${donorName}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
     'confirmed',
   );
   return publicId;
@@ -235,7 +236,7 @@ describe('admin routes', () => {
       });
       context.donations.applyPaymentUpdate(
         publicId,
-        { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+        { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
         'confirmed',
       );
       paidDonation(context.donations, 'Public Pam');

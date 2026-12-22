@@ -37,15 +37,21 @@ export function isForwardTransition(current: DonationStatus, next: DonationStatu
   return progressRank[next] >= progressRank[current];
 }
 
+/** True for the outcomes that leave the streamer without the money. */
+export function isUnpaidOutcome(status: DonationStatus): boolean {
+  return status === 'failed' || status === 'expired' || status === 'refunded';
+}
+
 /**
  * True once a payment has progressed far enough to show its alert.
  *
- * `partially_paid` counts: the donor sent less than the invoice (usually
- * network fees), but NOWPayments only reports it once funds have arrived.
+ * `partially_paid` counts: the donor sent less than the invoice, but NOWPayments
+ * only reports it once funds have arrived. How much the donation is then worth
+ * is a separate question, answered by its credited amount at every status.
  * `failed`, `expired` and `refunded` never do.
  */
 export function reachesAlertThreshold(status: DonationStatus, threshold: AlertThresholdStatus): boolean {
-  if (status === 'failed' || status === 'expired' || status === 'refunded') return false;
+  if (isUnpaidOutcome(status)) return false;
   if (status === 'partially_paid') return true;
   return progressRank[status] >= progressRank[threshold];
 }

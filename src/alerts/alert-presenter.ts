@@ -7,6 +7,7 @@
  * wrote, so the streamer can still see it, and changing a filter takes effect
  * for every alert shown afterwards, including replays.
  */
+import { purchasedSound } from '../donations/credit.ts';
 import type { Donation, PurchasedSound } from '../donations/donation-repository.ts';
 import { formatMoneyForDisplay } from '../money.ts';
 import { buildSpeechText } from '../tts/alert-speech.ts';
@@ -55,14 +56,20 @@ const speakerIconPath =
 
 export type AlertPresenter = (source: AlertSource) => PresentedAlert;
 
+/**
+ * Uses the credited amount, so the figure shown and every amount filter follow
+ * what was received. A sound that was not paid for in full does not play; the
+ * purchase then alerts as a plain donation.
+ */
 export function donationToAlertSource(donation: Donation): AlertSource {
+  const sound = purchasedSound(donation);
   return {
     id: donation.publicId,
     donorName: donation.donorName,
     message: donation.message,
-    amountMinor: donation.amountMinor,
+    amountMinor: donation.creditedMinor ?? 0,
     currency: donation.currency,
-    ...(donation.sound !== null && { sound: donation.sound }),
+    ...(sound !== null && { sound }),
   };
 }
 

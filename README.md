@@ -249,6 +249,27 @@ TRX, SOL or USDT on TRC20 or BSC confirm much faster, and their minimum payment
 is usually lower too. NOWPayments sets a minimum per coin and its checkout
 enforces it; `DONATION_MIN_AMOUNT` is your own floor on top of that.
 
+### When less arrives than was asked for
+
+A donation counts for the amount received, not the amount typed on the form. The
+alert, the leaderboard, the on-stream tables, `MESSAGE_MIN_AMOUNT` and
+`TTS_MIN_AMOUNT` all use it, and a sound plays only if its price was paid;
+otherwise the payment shows as an ordinary donation. The admin page shows both
+amounts when they differ. Paying more than was asked for counts as the amount
+asked for.
+
+`UNDERPAYMENT_TOLERANCE_PERCENT` (default `5`, from `0` to `20`) is how far short
+a payment may fall and still count in full, so that a network fee taken out on
+the way does not matter.
+
+The received amount comes from NOWPayments' webhook. Until one reports it, the
+donation does not alert or count, and the admin page says so under **All,
+including unpaid**. The same applies to unfinished and partially paid donations
+from before this setting existed: resend their webhook from the NOWPayments
+dashboard to fill in the amount.
+
+If someone pays twice for one donation, only the larger payment counts.
+
 ## Deploying
 
 The service needs a public HTTPS address for payment webhooks, and must be

@@ -3,6 +3,7 @@
  * Server-rendered forms with no client JavaScript, like the public pages.
  */
 import type { Donation } from '../donations/donation-repository.ts';
+import { reachesAlertThreshold } from '../donations/payment-status.ts';
 import { formatMoneyForDisplay } from '../money.ts';
 import { html, type SafeHtml } from './html.ts';
 import { layout, panel, renderField } from './pages.ts';
@@ -149,16 +150,18 @@ function renderDonationItem(donation: Donation): SafeHtml {
   return html`<li class="donation-item">
     <div class="donation-item__header">
       <strong class="donation-item__name">${donation.donorName}</strong>
-      <span class="amount">${formatMoneyForDisplay(donation.amountMinor, donation.currency)}</span>
+      <span class="amount">${formatMoneyForDisplay(donation.creditedMinor || donation.amountMinor, donation.currency)}</span>
     </div>
     ${donation.message !== '' && html`<p class="donation-item__message">${donation.message}</p>`}
     <p class="donation-item__meta">
       <time datetime="${donation.createdAt}">${formatTimestamp(donation.createdAt)}</time>
-      · ${describeStatus(donation)}${donation.payCurrency !== null && html` · ${donation.payCurrency.toUpperCase()}`}
+      · ${describeStatus(donation)}${describeShortfall(donation)}${donation.payCurrency !== null && html` · ${donation.payCurrency.toUpperCase()}`}
       · ${alertState}${!donation.showOnLeaderboard && html` · Hidden from leaderboard`}${donation.sound !== null &&
       html` · Sound: ${donation.sound.name}`}
     </p>
     ${donation.alertTriggeredAt !== null &&
+    donation.creditedMinor !== null &&
+    donation.creditedMinor > 0 &&
     html`<div class="donation-item__actions">
       <form method="post" action="/admin/donations/${donation.publicId}/replay">
         <button class="button button--ghost button--small" type="submit">Replay alert</button>
@@ -186,6 +189,13 @@ const statusLabels: Readonly<Record<Donation['status'], string>> = {
 
 function describeStatus(donation: Donation): string {
   return statusLabels[donation.status];
+}
+
+/** Says so when the amount shown is not what was asked for, or was never confirmed. */
+function describeShortfall(donation: Donation): string {
+  if (!donation.creditedMinor) return reachesAlertThreshold(donation.status, 'confirmed') ? ' · Received amount not reported' : '';
+  if (donation.creditedMinor === donation.amountMinor) return '';
+  return ` · Asked for ${formatMoneyForDisplay(donation.amountMinor, donation.currency)}`;
 }
 
 /** UTC, because the server cannot know the viewer's time zone without client script. */

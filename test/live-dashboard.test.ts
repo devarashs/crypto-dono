@@ -1,3 +1,4 @@
+import { paidInFull } from './support/payments.ts';
 import { createHmac } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -138,7 +139,7 @@ describe('live dashboard', () => {
     store.donations.setInvoiceId(donation.publicId, 'inv');
     store.donations.applyPaymentUpdate(
       donation.publicId,
-      { status: 'finished', paymentId: 'p', invoiceId: 'inv', payCurrency: 'ltc', actuallyPaid: '1' },
+      { status: 'finished', paymentId: 'p', invoiceId: 'inv', payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
       'confirmed',
     );
     const unpaid = store.donations.create({ donorName: 'Unpaid', message: '', amountMinor: 500, currency: 'usd' });

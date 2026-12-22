@@ -35,6 +35,7 @@ describe('loadConfig', () => {
         sandbox: false,
       },
       alertOnStatus: 'confirmed',
+      underpaymentTolerancePercent: 5,
       overlayToken: 'overlay-token-for-tests-0123456789',
       alert: {
         durationMs: 8000,
@@ -139,6 +140,12 @@ describe('loadConfig', () => {
 
   it.each(['confirming', 'confirmed', 'finished'])('accepts ALERT_ON_STATUS=%s', (status) => {
     expect(loadConfig({ ...minimalEnvironment, ALERT_ON_STATUS: status }).alertOnStatus).toBe(status);
+  });
+
+  it('accepts a tolerance of 0 to 20 whole percent and nothing else', () => {
+    const load = (value: string) => loadConfig({ ...minimalEnvironment, UNDERPAYMENT_TOLERANCE_PERCENT: value });
+    expect(['', '0', '20'].map((value) => load(value).underpaymentTolerancePercent)).toEqual([5, 0, 20]);
+    for (const value of ['-1', '21', '2.5', 'some']) expect(() => load(value)).toThrow(/UNDERPAYMENT_TOLERANCE_PERCENT/);
   });
 
   it.each(['waiting', 'partially_paid', 'FINISHED', 'done'])('rejects ALERT_ON_STATUS=%s', (status) => {

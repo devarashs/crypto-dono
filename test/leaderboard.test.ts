@@ -1,3 +1,4 @@
+import { paidInFull } from './support/payments.ts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type Database } from '../src/database.ts';
 import { createDonationRepository, type DonationRepository, type DonationStatus } from '../src/donations/donation-repository.ts';
@@ -40,13 +41,13 @@ describe('leaderboard queries', () => {
     if (options.status === 'unpaid') return publicId;
     donations.applyPaymentUpdate(
       publicId,
-      { status: 'finished', paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+      { status: 'finished', paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull(options.currency) },
       'confirmed',
     );
     if (options.status !== undefined && options.status !== 'finished') {
       donations.applyPaymentUpdate(
         publicId,
-        { status: options.status, paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+        { status: options.status, paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull(options.currency) },
         'confirmed',
       );
     }

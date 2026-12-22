@@ -7,6 +7,7 @@
  * shown as sent: this is the streamer's private view, like the admin history.
  */
 import type { HeadlinePart } from '../alerts/headline.ts';
+import { purchasedSound } from '../donations/credit.ts';
 import type { Donation } from '../donations/donation-repository.ts';
 import { eventHeadline } from '../events/event-presenter.ts';
 import type { StoredEvent } from '../events/event-log.ts';
@@ -35,18 +36,19 @@ export function activityFromEvent(event: StoredEvent, templates: Readonly<Record
   };
 }
 
-/** A paid donation or sound; `null` for one whose alert has not fired. */
+/** A paid donation or sound; `null` for one whose alert has not fired or whose amount is not known. */
 export function activityFromDonation(donation: Donation): ActivityItem | null {
-  if (donation.alertTriggeredAt === null) return null;
-  const amount = formatMoneyForDisplay(donation.amountMinor, donation.currency);
-  if (donation.sound !== null) {
+  if (donation.alertTriggeredAt === null || !donation.creditedMinor) return null;
+  const amount = formatMoneyForDisplay(donation.creditedMinor, donation.currency);
+  const sound = purchasedSound(donation);
+  if (sound !== null) {
     return {
       id: donation.publicId,
       at: donation.alertTriggeredAt,
       source: 'sound',
       headline: [
         { text: `${donation.donorName} played `, emphasis: false },
-        { text: donation.sound.name, emphasis: true },
+        { text: sound.name, emphasis: true },
         { text: ` (${amount})`, emphasis: false },
       ],
     };

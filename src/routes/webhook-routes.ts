@@ -15,7 +15,9 @@ import {
   type DonationRepository,
   type DonationStatus,
 } from '../donations/donation-repository.ts';
+import { reachesAlertThreshold } from '../donations/payment-status.ts';
 import { verifyIpnSignature } from '../nowpayments/ipn-signature.ts';
+import { receivedAmount } from '../nowpayments/received-amount.ts';
 import { nowPaymentsWebhookPath } from './donation-routes.ts';
 
 export type WebhookRouteDependencies = {
@@ -32,18 +34,28 @@ const optionalIdSchema = z
   .nullish()
   .transform((value) => (value === null || value === undefined || value === '' ? null : String(value)));
 
+/**
+ * An amount as decimal text. A malformed one becomes `null`, not a refusal: the
+ * status change still has to be recorded, and an unknown amount is never credited.
+ */
+const amountSchema = z
+  .union([z.number(), z.string()])
+  .nullish()
+  .catch(null)
+  .transform((value) => (value === null || value === undefined ? null : String(value)));
+
 // Only the fields this service uses; NOWPayments sends many more.
 const ipnPayloadSchema = z.object({
   payment_id: idSchema,
+  parent_payment_id: optionalIdSchema,
   payment_status: z.string(),
   order_id: z.string().nullish(),
   invoice_id: optionalIdSchema,
   pay_currency: z.string().nullish(),
-  // Display only, never computed with, so the number-to-string round trip is fine.
-  actually_paid: z
-    .union([z.number(), z.string()])
-    .nullish()
-    .transform((value) => (value === null || value === undefined ? null : String(value))),
+  price_amount: amountSchema,
+  price_currency: z.string().nullish().catch(null),
+  pay_amount: amountSchema,
+  actually_paid: amountSchema,
 });
 
 const knownStatuses = new Set<string>(donationStatuses);
@@ -104,8 +116,16 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
         invoiceId: payload.invoice_id,
         payCurrency: payload.pay_currency ?? null,
         actuallyPaid: payload.actually_paid,
+        parentPaymentId: payload.parent_payment_id,
+        received: receivedAmount({
+          priceAmount: payload.price_amount,
+          priceCurrency: payload.price_currency ?? null,
+          payAmount: payload.pay_amount,
+          actuallyPaid: payload.actually_paid,
+        }),
       },
       config.alertOnStatus,
+      config.underpaymentTolerancePercent,
     );
 
     switch (result.outcome) {
@@ -121,8 +141,17 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
       case 'stale':
         request.log.info({ ...logContext, currentStatus: result.donation.status }, 'Ignoring outdated IPN');
         break;
+      case 'other-payment':
+        request.log.warn(
+          { ...logContext, recordedPaymentId: result.donation.nowpaymentsPaymentId },
+          'Ignoring IPN for a second payment that cannot replace the recorded one',
+        );
+        break;
       case 'applied':
         request.log.info(logContext, 'Payment status updated');
+        if (!result.donation.creditedMinor && reachesAlertThreshold(result.donation.status, config.alertOnStatus)) {
+          request.log.warn(logContext, 'The IPN does not say how much was received, so nothing is credited yet');
+        }
         if (result.alertTriggered) {
           request.log.info(logContext, 'Donation alert triggered');
           try {

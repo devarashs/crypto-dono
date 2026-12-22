@@ -329,7 +329,7 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
     async (request, reply) => {
       const donation = donations.findByPublicId(request.params.id);
       if (donation === undefined) return reply.redirect('/admin?notice=not-found', 303);
-      if (donation.alertTriggeredAt === null) return reply.redirect('/admin?notice=no-alert', 303);
+      if (donation.alertTriggeredAt === null || !donation.creditedMinor) return reply.redirect('/admin?notice=no-alert', 303);
       // Current filters apply, so a word banned since then is masked in the replay too.
       const presented = presentAlert(donationToAlertSource(donation));
       publishAlert({ ...presented, alert: { ...presented.alert, replay: true } });
