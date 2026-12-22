@@ -57,6 +57,15 @@ if ! git merge --quiet --ff-only "$target"; then
   exit 1
 fi
 
+# Asks a throwaway Caddy to read the new Caddyfile, before the running one has to.
+caddyfile_is_valid() {
+  has_caddy || return 0
+  docker compose run --rm --no-deps -T caddy \
+    caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && return 0
+  log "The new Caddyfile is not valid."
+  return 1
+}
+
 # The Caddyfile is mounted as a single file, so a running Caddy keeps the old one
 # until it restarts. Compares both ways round, so it serves the rollback too.
 apply_caddyfile() {
@@ -99,7 +108,7 @@ wait_until_healthy() {
 
 # Docker reuses the images it already has unless told to look for newer ones.
 # The rollback below does not look: it should work even if the registry is down.
-if docker compose pull --ignore-buildable && docker compose build --pull &&
+if docker compose pull --ignore-buildable && docker compose build --pull && caddyfile_is_valid &&
   docker compose up -d --remove-orphans && apply_caddyfile && wait_until_healthy; then
   # Old images pile up with every build; the disk is small.
   docker image prune -f >/dev/null
