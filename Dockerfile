@@ -1,6 +1,6 @@
 # Node runs the TypeScript sources directly (built-in type stripping) and SQLite
 # comes from node:sqlite, so there is no build stage and no native toolchain.
-FROM node:24-alpine
+FROM node:24.24.0-alpine
 
 ENV NODE_ENV=production
 WORKDIR /app

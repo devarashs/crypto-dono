@@ -146,9 +146,12 @@ docker compose restart caddy
 
 Every push to `main` that passes CI can deploy itself. The `deploy` job in
 `.github/workflows/ci.yml` SSHes in and runs `deploy/update.sh`, which backs up
-the database, fast-forwards, rebuilds, waits for the health check, and rolls
-back to the previous commit if the new version does not come up. A failed
-deploy or rollback shows as a red run on GitHub.
+the database, fast-forwards, rebuilds on current base images, waits for the
+health check, and rolls back to the previous commit if the new version does not
+come up. A failed deploy or rollback shows as a red run on GitHub.
+
+Dependabot (`.github/dependabot.yml`) opens weekly pull requests for npm
+packages, base images and workflow actions. Merging one deploys it.
 
 One-time setup:
 
@@ -180,7 +183,8 @@ To deploy by hand instead, or to retry: `sh deploy/update.sh` on the server.
 ```bash
 cd ~/crypto-dono
 git pull                # or copy the new code over
-docker compose up -d --build
+docker compose pull --ignore-buildable && docker compose build --pull
+docker compose up -d
 ```
 
 Database migrations run automatically on start. Take a backup first

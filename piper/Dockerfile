@@ -2,7 +2,7 @@
 # piper-tts package (https://github.com/OHF-Voice/piper1-gpl, GPL-3.0-or-later).
 # Piper runs as its own container and is reached over HTTP, so it is not part of
 # the MIT-licensed crypto-dono image.
-FROM python:3.12-slim
+FROM python:3.12.16-slim
 
 RUN pip install --no-cache-dir "piper-tts[http]==1.8.0" \
   && useradd --create-home --uid 1000 piper \
