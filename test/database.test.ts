@@ -90,6 +90,24 @@ describe('migrations that arrive out of order', () => {
     expect(readSchemaVersion(database)).toBe(3);
   });
 
+  it('continues after an earlier version ran a migration without listing it', () => {
+    const database = new DatabaseSync(':memory:');
+    applyMigrations(database, [create(1)]);
+    // An earlier version, which only keeps the number, then runs 2.
+    database.exec('CREATE TABLE t2 (x); PRAGMA user_version = 2');
+    applyMigrations(database, [create(1), create(2), create(3)]);
+    expect(tables(database)).toEqual(['t1', 't2', 't3']);
+  });
+
+  it('still applies a lower number that was never run', () => {
+    const database = new DatabaseSync(':memory:');
+    applyMigrations(database, [create(1), create(3)]);
+    // Opened by an earlier version in between, which changes nothing.
+    applyMigrations(database, [create(1)]);
+    applyMigrations(database, [create(1), create(2), create(3)]);
+    expect(tables(database)).toEqual(['t1', 't2', 't3']);
+  });
+
   it('takes over a database from before migrations were listed, whatever it ran', () => {
     const database = new DatabaseSync(':memory:');
     // As an earlier version left it, having run 1 and 2.
