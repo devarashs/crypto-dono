@@ -175,6 +175,52 @@ describe('admin routes', () => {
     expect(after.headers.location).toBe('/admin/login');
   });
 
+  it.each([
+    ['a sibling subdomain', { 'sec-fetch-site': 'same-site', origin: 'https://other.example.com' }],
+    ['another site', { 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' }],
+    ['another origin, in a browser without Sec-Fetch-Site', { origin: 'https://other.example.com' }],
+    ['a page that withholds its origin', { origin: 'null' }],
+  ])('refuses an admin action posted from %s', async (_name, headers) => {
+    context = build();
+    const id = paidDonation(context.donations, 'Ann');
+    const cookie = await signIn(context.app);
+    const response = await context.app.inject({
+      method: 'POST',
+      url: `/admin/donations/${id}/replay`,
+      headers: { cookie, host: 'dono.example.com', ...headers },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(context.published).toEqual([]);
+    // Still signed in: the refusal is of the request, not of the session.
+    expect((await context.app.inject({ method: 'GET', url: '/admin', headers: { cookie } })).statusCode).toBe(200);
+  });
+
+  it.each([
+    ['its own pages', { 'sec-fetch-site': 'same-origin', origin: 'https://dono.example.com' }],
+    ['a reload', { 'sec-fetch-site': 'none' }],
+    ['its own pages, in a browser without Sec-Fetch-Site', { origin: 'https://dono.example.com' }],
+    ['its own pages, opened by local address', { origin: 'http://192.168.1.5:3000', host: '192.168.1.5:3000' }],
+    ['its own pages, behind a proxy that rewrites Host', { origin: 'https://dono.example.com', host: 'crypto-dono:3000' }],
+  ])('accepts an admin action posted from %s', async (_name, headers) => {
+    context = build();
+    const id = paidDonation(context.donations, 'Ann');
+    const cookie = await signIn(context.app);
+    const response = await context.app.inject({
+      method: 'POST',
+      url: `/admin/donations/${id}/replay`,
+      headers: { cookie, host: 'dono.example.com', ...headers },
+    });
+    expect(response.headers.location).toBe('/admin?notice=replayed');
+  });
+
+  it('lets admin pages send their origin to this site only', async () => {
+    context = build();
+    for (const url of ['/admin/login', '/admin']) {
+      expect((await context.app.inject({ method: 'GET', url })).headers['referrer-policy'], url).toBe('same-origin');
+    }
+    expect((await context.app.inject({ method: 'GET', url: '/' })).headers['referrer-policy']).toBe('no-referrer');
+  });
+
   it('rejects a forged cookie', async () => {
     context = build();
     const response = await context.app.inject({

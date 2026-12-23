@@ -180,8 +180,17 @@ donation history with the original messages, your overlay and test-alert links,
 and lets you **replay** an alert or **skip** one. Skipping also removes it from
 an overlay that is showing it right now.
 
-The admin page is disabled when `ADMIN_PASSWORD` is empty. Restarting the service
-signs you out.
+The admin page is disabled when `ADMIN_PASSWORD` is empty.
+
+You stay signed in across restarts and updates, until one of these:
+
+- 14 days pass without a visit to the admin page, or 90 days since you signed in.
+  A live dashboard left open does not count as a visit, and closes at that point.
+- You click **Sign out**, which ends that browser's session only.
+- You click **Sign out everywhere**, which ends every session on every device and
+  closes any open live dashboard.
+- You change `ADMIN_PASSWORD` and apply it with `docker compose up -d` (or restart
+  `npm start`), which also ends every session.
 
 ## Twitch alerts
 

@@ -7,9 +7,9 @@
 import { fileURLToPath } from 'node:url';
 import formBody from '@fastify/formbody';
 import rateLimit from '@fastify/rate-limit';
-import type fastifySession from '@fastify/session';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { AdminSessionStore } from './admin/session-store.ts';
 import type { AlertHub } from './alerts/alert-hub.ts';
 import { randomUUID } from 'node:crypto';
 import { createAlertPresenter, donationToAlertSource, type PresentedAlert } from './alerts/alert-presenter.ts';
@@ -74,7 +74,7 @@ export type AppDependencies = {
   /** Signs admin session cookies; required when ADMIN_PASSWORD is set. */
   readonly adminSessionSecret?: string;
   /** Keeps admin sign-ins across restarts; in memory when absent (tests). */
-  readonly adminSessionStore?: fastifySession.SessionStore;
+  readonly adminSessionStore?: AdminSessionStore;
 };
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
@@ -144,9 +144,9 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
   app.addHook('onSend', async (_request, reply) => {
     // A route that needs a different policy (the overlay runs a script) sets its
     // own header, which this must not overwrite.
-    const { 'content-security-policy': contentSecurityPolicy, ...otherHeaders } = securityHeaders;
-    if (!reply.hasHeader('content-security-policy')) reply.header('content-security-policy', contentSecurityPolicy);
-    reply.headers(otherHeaders);
+    for (const [name, value] of Object.entries(securityHeaders)) {
+      if (!reply.hasHeader(name)) reply.header(name, value);
+    }
   });
 
   const presentAlert = createAlertPresenter({
