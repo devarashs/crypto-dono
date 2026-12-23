@@ -25,7 +25,7 @@ export type DonationRouteDependencies = {
   readonly config: Config;
   readonly donations: DonationRepository;
   readonly leaderboard: LeaderboardQueries;
-  readonly nowPayments: NowPaymentsClient;
+  readonly nowPayments: Pick<NowPaymentsClient, 'createInvoice'>;
 };
 
 /** Rows on each leaderboard view. */

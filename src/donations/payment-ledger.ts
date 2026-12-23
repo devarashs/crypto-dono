@@ -25,6 +25,14 @@ export type Payment = PaymentAmounts & {
   readonly updatedAt: string;
 };
 
+export type UnsettledPayment = {
+  readonly paymentId: string;
+  readonly donationPublicId: string;
+  readonly createdAt: string;
+  /** The last callback or status check. */
+  readonly lastHeardAt: string;
+};
+
 type PaymentRow = {
   payment_id: string;
   donation_id: number;
@@ -53,7 +61,41 @@ export function createPaymentLedger(database: Database) {
       actually_paid = excluded.actually_paid, carried_minor = excluded.carried_minor, updated_at = excluded.updated_at
   `);
 
+  // Under way, or expired (money can still come), or paid with no amount reported.
+  const unsettledStatement = database.prepare(`
+    SELECT payments.payment_id, payments.created_at, donations.public_id,
+           MAX(payments.updated_at, COALESCE(payments.checked_at, '')) AS last_heard_at
+    FROM payments JOIN donations ON donations.id = payments.donation_id
+    WHERE payments.created_at >= ?
+      AND (
+        payments.status IN ('waiting', 'confirming', 'confirmed', 'sending', 'expired')
+        OR (payments.status IN ('partially_paid', 'finished')
+            AND payments.carried_minor IS NULL
+            AND (payments.pay_amount IS NULL OR payments.actually_paid IS NULL))
+      )
+    ORDER BY last_heard_at
+  `);
+  const markCheckedStatement = database.prepare('UPDATE payments SET checked_at = ? WHERE payment_id = ?');
+
   return {
+    /** Payments first seen since then that may change without a callback, longest unheard of first. */
+    unsettled(createdSince: string): UnsettledPayment[] {
+      const rows = unsettledStatement.all(createdSince) as {
+        payment_id: string;
+        created_at: string;
+        public_id: string;
+        last_heard_at: string;
+      }[];
+      return rows.map((row) => ({
+        paymentId: row.payment_id,
+        donationPublicId: row.public_id,
+        createdAt: row.created_at,
+        lastHeardAt: row.last_heard_at,
+      }));
+    },
+    markChecked(paymentId: string, checkedAt: string): void {
+      markCheckedStatement.run(checkedAt, paymentId);
+    },
     find(paymentId: string): Payment | undefined {
       const row = findStatement.get(paymentId) as PaymentRow | undefined;
       return row === undefined ? undefined : toPayment(row);

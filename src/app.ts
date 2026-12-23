@@ -18,7 +18,9 @@ import { createEventPresenter } from './events/event-presenter.ts';
 import { createPendingAlerts } from './alerts/pending-alerts.ts';
 import type { StreamEvent } from './events/stream-event.ts';
 import type { Config } from './config.ts';
-import type { DonationRepository } from './donations/donation-repository.ts';
+import type { Donation, DonationRepository } from './donations/donation-repository.ts';
+import { createPaymentReconciler } from './donations/payment-reconciler.ts';
+import { createPaymentReportHandler } from './donations/payment-report-handler.ts';
 import type { LeaderboardQueries } from './donations/leaderboard.ts';
 import type { ConnectionStore } from './platforms/connection-store.ts';
 import { registerTwitchWebhookRoutes, twitchWebhookPath } from './routes/twitch-webhook-routes.ts';
@@ -65,9 +67,11 @@ export type AppDependencies = {
   readonly subscriptionHealth?: Pick<SubscriptionHealth, 'finding' | 'clear'>;
   /** Present when Kick is configured: its API client and where its signing key comes from. */
   readonly kick?: { readonly api: KickApi; readonly publicKey: KickPublicKeySource };
-  readonly nowPayments: NowPaymentsClient;
   /** Where log lines go; standard output when absent. */
   readonly logStream?: { write(line: string): void };
+  readonly nowPayments: Pick<NowPaymentsClient, 'createInvoice'>;
+  /** Where to ask about payments whose callbacks were missed; never asked when absent (tests). */
+  readonly paymentStatus?: Pick<NowPaymentsClient, 'getPayment'>;
   /** Receives each donation's alert once, and fans it out to connected overlays. */
   readonly alertHub: AlertHub;
   /** Speech for alerts; omitted when text-to-speech is not configured. */
@@ -231,17 +235,34 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
   app.register(async (scope) => {
     registerDonationRoutes(scope, { config, ...dependencies });
   });
-  app.register(async (scope) => {
-    registerWebhookRoutes(scope, {
-      config,
-      donations: dependencies.donations,
-      onDonationAlert: (donation) => {
-        publishAlert(presentAlert(donationToAlertSource(donation)));
-        const item = activityFromDonation(donation);
-        if (item !== null) dashboardHub.publish({ type: 'activity', item });
-      },
-    });
+  /** The one way payments are applied, whether NOWPayments called or was asked. */
+  const handleReport = createPaymentReportHandler({
+    config,
+    donations: dependencies.donations,
+    onDonationAlert: (donation) => {
+      publishAlert(presentAlert(donationToAlertSource(donation)));
+      publishActivity(donation);
+    },
+    onDonationCredited: publishActivity,
   });
+  function publishActivity(donation: Donation): void {
+    const item = activityFromDonation(donation);
+    if (item !== null) dashboardHub.publish({ type: 'activity', item });
+  }
+  app.register(async (scope) => {
+    registerWebhookRoutes(scope, { config, handleReport });
+  });
+  if (dependencies.paymentStatus !== undefined) {
+    const reconciler = createPaymentReconciler({
+      donations: dependencies.donations,
+      client: dependencies.paymentStatus,
+      handleReport,
+      log: app.log,
+    });
+    app.addHook('onListen', async () => reconciler.start());
+    // Before onClose, where the database is closed.
+    app.addHook('preClose', () => reconciler.stop());
+  }
   app.register(async (scope) => {
     registerOverlayRoutes(scope, {
       // Test-page events carry a real platform for their badge, so they are kept

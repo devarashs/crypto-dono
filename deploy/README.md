@@ -198,4 +198,5 @@ Database migrations run automatically on start. Take a backup first
 | Certificate errors | `docker compose logs caddy`. With Cloudflare, the record must be DNS only (grey) while the first certificate is issued |
 | Service exits on start | `docker compose logs crypto-dono` lists every invalid `.env` setting |
 | An automatic deploy failed | The logs from that moment: `~/crypto-dono-failed-deploy-<time>.log` on the server |
+| A paid donation is missing | `docker compose logs crypto-dono \| grep -i -e payment -e IPN`. Checks with NOWPayments that fail are logged as "Could not check payments". If NOWPayments shows a payment that `/admin?all=1` does not count ("Checkout not started", or "Waiting for payment" or "Expired" after a change of coin), its webhook never arrived: resend it from the NOWPayments dashboard |
 | Everything is slow | `free -h`: swap should exist; if it is always full, move to the 1 GB plan |

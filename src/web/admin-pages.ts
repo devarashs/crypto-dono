@@ -182,7 +182,11 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
 
 function renderDonationItem(donation: Donation, payments: readonly Payment[]): SafeHtml {
   const alertState =
-    donation.alertTriggeredAt === null ? 'No alert' : donation.alertShownAt === null ? 'Alert pending' : 'Alert shown';
+    donation.alertTriggeredAt === null
+      ? 'No alert'
+      : donation.recovery === 'credited'
+        ? 'Found by a status check, too late to alert'
+        : `${donation.recovery === 'alerted' ? 'Found by a status check · ' : ''}${donation.alertShownAt === null ? 'Alert pending' : 'Alert shown'}`;
   return html`<li class="donation-item">
     <div class="donation-item__header">
       <strong class="donation-item__name">${donation.donorName}</strong>
