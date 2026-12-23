@@ -44,6 +44,13 @@ describe('payments in any order', () => {
     ['a valid payment and a refunded one',
       [report('a', 'confirmed', '1'), report('a', 'finished', '1'), report('b', 'finished', '1'), report('b', 'refunded', '1'), report('b', 'waiting', '0')],
       'finished', 5_000, 1],
+    ['a finished payment and its late expiry',
+      [report('a', 'waiting', '0'), report('a', 'confirmed', '1'), report('a', 'finished', '1'), report('a', 'expired', '0')], 'finished', 5_000, 1],
+    ['a partial payment that had expired',
+      [report('a', 'waiting', '0'), report('a', 'expired', '0'), report('a', 'partially_paid', '1'), report('a', 'failed', '0')],
+      'partially_paid', 5_000, 1],
+    ['a refund and a late expiry',
+      [report('a', 'finished', '1'), report('a', 'refunded', '1'), report('a', 'expired', '0')], 'refunded', null, 1],
     ['two failures', [report('a', 'waiting', '0'), report('a', 'failed', '0'), report('b', 'expired', '0'), report('b', 'waiting', '0')], 'failed', null, 0],
   ])('%s end the same, with at most one alert', (_label, updates, status, creditedMinor, alerts) => {
     const donations = createDonationRepository(openDatabase(':memory:'));

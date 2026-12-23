@@ -369,6 +369,16 @@ describe('a second payment for the same donation', () => {
 });
 
 describe('a donation whose money never came or went back', () => {
+  for (const paid of ['partially_paid', 'finished']) {
+    it.each(['expired', 'failed'])(`stays credited when a late %s follows ${paid}`, async (late) => {
+      const context = start();
+      await context.ipn(paid, 1);
+      await context.ipn(late, 0);
+      expect(context.boards()).toEqual(listedAt(5_000));
+      expect(context.donation().status).toBe(paid);
+    });
+  }
+
   it.each(['expired', 'failed', 'refunded'])('is unlisted and not replayed once %s', async (status) => {
     const context = start({ ALERT_ON_STATUS: 'confirming' });
     await context.ipn('confirming', 2);

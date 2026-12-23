@@ -42,6 +42,8 @@ export function isForwardTransition(current: DonationStatus, next: DonationStatu
   // A payment expires because nothing came; money can still reach its address
   // afterwards (NOWPayments' API docs, "Instant Payments Notifications").
   if (current === 'expired' && next === 'partially_paid') return true;
+  // Money that has arrived is only undone by a refund, not by a late "expired".
+  if ((next === 'expired' || next === 'failed') && (current === 'partially_paid' || current === 'finished')) return false;
   return progressRank[next] >= progressRank[current];
 }
 
