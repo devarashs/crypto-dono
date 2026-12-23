@@ -365,9 +365,13 @@ docker compose cp crypto-dono:/app/data ./backup
 ```bash
 npm ci
 npm test           # unit and integration tests
+npm run test:browser   # the overlay in a real browser, about a minute
 npm run typecheck
 npm run dev        # restarts on file changes
 ```
+
+The browser tests need a browser once: `npx playwright install chromium`, or set
+`BROWSER_CHANNEL` to `chrome` or `msedge` to use one you have.
 
 Node 24 or newer. TypeScript runs directly through Node's type stripping, so
 the sources stick to syntax that can be erased (no enums or namespaces).

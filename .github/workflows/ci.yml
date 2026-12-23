@@ -20,6 +20,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The overlay in a real browser. OBS's Browser Source is Chromium too.
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:browser
 
   docker:
     runs-on: ubuntu-latest
