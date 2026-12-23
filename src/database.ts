@@ -20,8 +20,10 @@ type Migration = {
 };
 
 /**
- * Applied in order, each exactly once. The applied version is tracked in SQLite's
- * `user_version` pragma.
+ * Applied in order, each exactly once. The `schema_migrations` table records which
+ * have run, so one that is merged after a higher number still runs; the numbers
+ * need not be consecutive. The highest is also kept in SQLite's `user_version`
+ * pragma, which is all that versions before that table read.
  *
  * Append only. Never edit or reorder an existing entry: deployed databases have
  * already run it, so a change would silently not apply to them.
@@ -241,6 +243,18 @@ export const migrations: readonly Migration[] = [
         WHERE show_on_leaderboard = 1 AND alert_triggered_at IS NOT NULL;
     `,
   },
+  {
+    version: 13,
+    description: 'Keep platform event alerts until an overlay has shown them',
+    sql: `
+      -- 1 from an event's arrival until an overlay reports its alert as shown.
+      -- 0 for kinds whose alert is off, and for every event from before this.
+      ALTER TABLE stream_events ADD COLUMN alert_pending INTEGER NOT NULL DEFAULT 0
+        CHECK (alert_pending IN (0, 1));
+      CREATE INDEX stream_events_pending_alerts ON stream_events (received_at)
+        WHERE alert_pending = 1;
+    `,
+  },
 ];
 
 /** The schema version a freshly opened database ends up at. */
@@ -268,17 +282,41 @@ export function openDatabase(path: string): Database {
 
 /** Exposed for tests; production code calls `openDatabase`. */
 export function applyMigrations(database: Database, pending: readonly Migration[]): void {
-  const currentVersion = readSchemaVersion(database);
+  const applied = readAppliedMigrations(database);
   for (const migration of pending) {
-    if (migration.version <= currentVersion) continue;
+    if (applied.has(migration.version)) continue;
     runInTransaction(database, () => {
       database.exec(migration.sql);
       migration.backfill?.(database);
+      database.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run(migration.version);
       // PRAGMA cannot take a bound parameter; the version is an integer literal
       // from the list above, never input.
-      database.exec(`PRAGMA user_version = ${Math.trunc(migration.version)}`);
+      const highest = Math.max(readSchemaVersion(database), Math.trunc(migration.version));
+      database.exec(`PRAGMA user_version = ${highest}`);
     });
   }
+}
+
+/**
+ * Which migrations have run.
+ *
+ * Versions of this code from before the table run every migration up to
+ * `user_version` without listing them. That covers a database from before the
+ * table, and one that such a version opened after the table was made. So whatever
+ * `user_version` says beyond the highest one listed has run too, including any this
+ * version of the code does not know. A gap below the highest has not.
+ */
+function readAppliedMigrations(database: Database): Set<number> {
+  runInTransaction(database, () => {
+    database.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY) STRICT');
+    const { highest } = database.prepare('SELECT COALESCE(MAX(version), 0) AS highest FROM schema_migrations').get() as {
+      highest: number;
+    };
+    const insert = database.prepare('INSERT INTO schema_migrations (version) VALUES (?)');
+    for (let version = highest + 1; version <= readSchemaVersion(database); version += 1) insert.run(version);
+  });
+  const rows = database.prepare('SELECT version FROM schema_migrations').all() as { version: number }[];
+  return new Set(rows.map((row) => row.version));
 }
 
 export function readSchemaVersion(database: Database): number {

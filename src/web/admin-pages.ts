@@ -44,8 +44,37 @@ export type AdminDashboardModel = {
   readonly testAlertUrl: string;
   readonly twitch: PlatformStatus;
   readonly kick: PlatformStatus;
+  /** Follows, subs, ... that no overlay has shown yet, oldest first. */
+  readonly waitingEvents: readonly WaitingEvent[];
+  /** Offers "Skip all" even with none listed. */
+  readonly canSkipUnlistedEvents: boolean;
   readonly notice?: string;
 };
+
+export type WaitingEvent = { readonly id: string; readonly text: string };
+
+/** A raid can leave hundreds; the rest are counted. */
+const listedWaitingEvents = 10;
+
+function renderWaitingEvents(events: readonly WaitingEvent[], canSkipUnlisted: boolean): SafeHtml {
+  const unlisted = events.length - listedWaitingEvents;
+  return html`<section class="admin-platform" aria-label="Waiting events">
+        <h2 class="panel__title">Waiting events</h2>
+        ${events.length === 0
+          ? html`<p class="muted">No events are waiting.</p>`
+          : html`<p class="muted">Not shown on stream yet. New donations go before these.</p>`}
+        ${events.slice(0, listedWaitingEvents).map(
+          (event) => html`<form method="post" action="/admin/events/${encodeURIComponent(event.id)}/skip">
+          ${event.text} <button class="button button--ghost button--small" type="submit">Skip</button>
+        </form>`,
+        )}
+        ${unlisted > 0 && html`<p class="muted">and ${unlisted} more</p>`}
+        ${(events.length > 0 || canSkipUnlisted) &&
+        html`<form method="post" action="/admin/events/skip-all">
+          <button class="button button--ghost button--small" type="submit">Skip all waiting events</button>
+        </form>`}
+      </section>`;
+}
 
 export type PlatformStatus =
   | { readonly state: 'not-configured' }
@@ -132,6 +161,7 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
         <h2 class="panel__title">Kick alerts</h2>
         ${renderPlatformStatus(platformSections.kick, model.kick)}
       </section>
+      ${renderWaitingEvents(model.waitingEvents, model.canSkipUnlistedEvents)}
       <nav class="tabs" aria-label="Filter donations">
         ${model.showUnpaid
           ? html`<a class="tabs__tab" href="/admin">Paid only</a><span class="tabs__tab tabs__tab--current" aria-current="page">All, including unpaid</span>`

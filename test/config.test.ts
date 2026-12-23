@@ -66,6 +66,7 @@ describe('loadConfig', () => {
         sound: { kind: 'chime' },
         imageFileName: null,
       },
+      replay: { donationsMs: 24 * 60 * 60 * 1000, eventsMs: 60 * 60 * 1000 },
       socialLinks: [],
       twitch: null,
       kick: null,
@@ -378,6 +379,14 @@ describe('loadConfig', () => {
       expect(configErrorFor({ ...minimalEnvironment, EVENT_ALERTS: 'follow,donation' }).issues).toEqual([
         'EVENT_ALERTS: unknown kind "donation". Use follow, sub, gift, cheer, raid, or none',
       ]);
+    });
+
+    it('reads how long alerts wait for an overlay, and 0 for not at all', () => {
+      const read = (donations: string, events: string) =>
+        loadConfig({ ...minimalEnvironment, DONATION_REPLAY_MINUTES: donations, EVENT_REPLAY_MINUTES: events }).replay;
+      expect(read('30', '5')).toEqual({ donationsMs: 1_800_000, eventsMs: 300_000 });
+      expect(read('0', '0')).toEqual({ donationsMs: 0, eventsMs: 0 });
+      expect(configErrorFor({ ...minimalEnvironment, EVENT_REPLAY_MINUTES: '-1' }).issues).toHaveLength(1);
     });
 
     it('reads custom wording and duration', () => {
