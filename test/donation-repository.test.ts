@@ -1,3 +1,4 @@
+import { paidInFull } from './support/payments.ts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type Database } from '../src/database.ts';
 import {
@@ -111,6 +112,7 @@ describe('applyPaymentUpdate', () => {
     invoiceId: 'inv_1',
     payCurrency: 'ltc',
     actuallyPaid: '0.0712',
+    ...paidInFull(),
     ...overrides,
   });
 
@@ -226,7 +228,7 @@ describe('pending alerts', () => {
     const { publicId } = repository.create({ ...newDonation, donorName });
     repository.applyPaymentUpdate(
       publicId,
-      { status: 'finished', paymentId: `pay_${donorName}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+      { status: 'finished', paymentId: `pay_${donorName}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
       'confirmed',
     );
     return publicId;
@@ -286,7 +288,7 @@ describe('listPage', () => {
       if (index % 2 === 1) {
         repository.applyPaymentUpdate(
           publicId,
-          { status: 'finished', paymentId: `p${index}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+          { status: 'finished', paymentId: `p${index}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
           'confirmed',
         );
         paid.push(`Donor ${index}`);

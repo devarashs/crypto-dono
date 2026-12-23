@@ -1,3 +1,4 @@
+import { paidInFull } from './support/payments.ts';
 import { createInMemoryStore } from './support/in-memory-store.ts';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
@@ -51,7 +52,7 @@ describe('overlay routes', () => {
     const { publicId } = donations.create({ donorName, message, amountMinor: 500, currency: 'usd' });
     donations.applyPaymentUpdate(
       publicId,
-      { status: 'finished', paymentId: `p-${donorName}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+      { status: 'finished', paymentId: `p-${donorName}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
       'confirmed',
     );
     return publicId;
@@ -377,7 +378,7 @@ describe('overlay routes', () => {
       const { publicId } = speechDonations.create({ donorName: 'Bo', message: '', amountMinor: 250, currency: 'usd' });
       speechDonations.applyPaymentUpdate(
         publicId,
-        { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+        { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
         'confirmed',
       );
 
@@ -406,7 +407,7 @@ describe('overlay routes', () => {
       const { publicId } = speechDonations.create({ donorName: 'Cy', message: '', amountMinor: 250, currency: 'usd' });
       speechDonations.applyPaymentUpdate(
         publicId,
-        { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+        { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
         'confirmed',
       );
       const response = await app.inject({ method: 'GET', url: `/overlay/${token}/alerts/${publicId}/speech` });
@@ -428,7 +429,7 @@ describe('overlay routes', () => {
       const { publicId } = boardDonations.create({ donorName, message: 'never shown', amountMinor, currency: 'usd', showOnLeaderboard });
       boardDonations.applyPaymentUpdate(
         publicId,
-        { status: 'finished', paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+        { status: 'finished', paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
         'confirmed',
       );
     }
@@ -515,7 +516,7 @@ describe('overlay routes', () => {
       const { publicId } = sceneDonations.create({ donorName, message: 'never shown', amountMinor, currency: 'usd', showOnLeaderboard });
       sceneDonations.applyPaymentUpdate(
         publicId,
-        { status: 'finished', paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+        { status: 'finished', paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
         'confirmed',
       );
     }

@@ -258,6 +258,44 @@ TRX, SOL or USDT on TRC20 or BSC confirm much faster, and their minimum payment
 is usually lower too. NOWPayments sets a minimum per coin and its checkout
 enforces it; `DONATION_MIN_AMOUNT` is your own floor on top of that.
 
+### When less arrives than was asked for
+
+A donation counts for the amount received, not the amount typed on the form. The
+alert, the leaderboard, the on-stream tables, `MESSAGE_MIN_AMOUNT` and
+`TTS_MIN_AMOUNT` all use it, and a sound plays only if its price was paid;
+otherwise the payment shows as an ordinary donation. The admin page shows both
+amounts when they differ. Paying more than was asked for counts as the amount
+asked for.
+
+`UNDERPAYMENT_TOLERANCE_PERCENT` (default `5`, from `0` to `20`) is how far short
+a payment may fall and still count in full, so that a network fee taken out on
+the way does not matter.
+
+The received amount comes from NOWPayments' webhook. Until one reports it, the
+donation does not alert or count, and the admin page says so under **All,
+including unpaid**. The same applies to unfinished and partially paid donations
+from before this setting existed: resend their webhook from the NOWPayments
+dashboard to fill in the amount.
+
+One donation holds one payment; several are never added up. If a second payment
+is made for the same donation (the donor switched coins, say):
+
+- After a first payment that counts, it takes over only if it has got at least
+  as far and is worth at least as much. Otherwise it is ignored.
+- After a first payment that expired or failed, it counts once it is `finished`.
+  If it ends partially paid it is ignored, even though the money arrived.
+
+A **repeat deposit**, sent to the address of an earlier payment, is never counted
+automatically, because NOWPayments can report one as finished whatever its size.
+The money is still yours: the log has a warning for each, and NOWPayments labels
+them "Re-deposit" in its payments history.
+
+**Updating from a version without this setting:**
+[deploy/preview-credited-amounts.sql](deploy/preview-credited-amounts.sql) shows,
+without changing anything, how many donations will leave the boards and their
+total. If you go back to the old version and later update again, donations that
+finished in between have no received amount either; resend their webhooks too.
+
 ## Deploying
 
 The service needs a public HTTPS address for payment webhooks, and must be

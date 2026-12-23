@@ -4,8 +4,10 @@
  */
 import { randomBytes } from 'node:crypto';
 import { runInTransaction, type Database } from '../database.ts';
+import type { ReceivedAmount } from '../nowpayments/received-amount.ts';
+import { creditFor } from './credit.ts';
 import { donorNameKey } from './donor-name-key.ts';
-import { isForwardTransition, reachesAlertThreshold, type AlertThresholdStatus } from './payment-status.ts';
+import { isForwardTransition, isUnpaidOutcome, reachesAlertThreshold, type AlertThresholdStatus } from './payment-status.ts';
 
 /** Every status NOWPayments reports, plus `created` for "invoice not yet made". */
 export const donationStatuses = [
@@ -27,7 +29,14 @@ export type Donation = {
   readonly publicId: string;
   readonly donorName: string;
   readonly message: string;
+  /** What the donor asked to give. Use `creditedMinor` for what they gave. */
   readonly amountMinor: number;
+  /**
+   * What the donation counts for everywhere: the amount received, or
+   * `amountMinor` when that is within the underpayment tolerance. `null` until
+   * NOWPayments has reported a usable amount.
+   */
+  readonly creditedMinor: number | null;
   readonly currency: string;
   readonly status: DonationStatus;
   readonly nowpaymentsInvoiceId: string | null;
@@ -55,6 +64,8 @@ export type PaymentUpdate = {
   readonly invoiceId: string | null;
   readonly payCurrency: string | null;
   readonly actuallyPaid: string | null;
+  /** The value that arrived, or `null` when the IPN did not say. */
+  readonly received: ReceivedAmount | null;
 };
 
 export type PaymentUpdateResult =
@@ -63,6 +74,12 @@ export type PaymentUpdateResult =
   | { readonly outcome: 'invoice-mismatch'; readonly donation: Donation }
   /** Older than what is already recorded, e.g. a delayed retry. Nothing changed. */
   | { readonly outcome: 'stale'; readonly donation: Donation }
+  /**
+   * A second payment that cannot replace the one recorded: it is worth
+   * less or came to nothing. Or the recorded payment changed coin, so its amounts
+   * cannot be compared. Nothing changed. A row holds one payment; they are not added up.
+   */
+  | { readonly outcome: 'other-payment'; readonly donation: Donation }
   | { readonly outcome: 'applied'; readonly donation: Donation; readonly alertTriggered: boolean };
 
 export type NewDonation = {
@@ -82,6 +99,7 @@ type DonationRow = {
   donor_name: string;
   message: string;
   amount_minor: number;
+  credited_minor: number | null;
   currency: string;
   status: DonationStatus;
   nowpayments_invoice_id: string | null;
@@ -113,7 +131,7 @@ export function createDonationRepository(database: Database, now: () => Date = (
   const findByPublicIdStatement = database.prepare('SELECT * FROM donations WHERE public_id = ?');
   const applyPaymentStatement = database.prepare(`
     UPDATE donations
-    SET status = ?, nowpayments_payment_id = ?, pay_currency = ?, actually_paid = ?,
+    SET status = ?, nowpayments_payment_id = ?, pay_currency = ?, actually_paid = ?, credited_minor = ?,
         alert_triggered_at = COALESCE(alert_triggered_at, ?), updated_at = ?
     WHERE public_id = ?
     RETURNING *
@@ -121,6 +139,7 @@ export function createDonationRepository(database: Database, now: () => Date = (
   const listPendingAlertsStatement = database.prepare(`
     SELECT * FROM donations
     WHERE alert_triggered_at IS NOT NULL AND alert_shown_at IS NULL AND alert_triggered_at >= ?
+      AND credited_minor > 0 AND status NOT IN ('refunded', 'failed', 'expired')
     ORDER BY alert_triggered_at, id
   `);
   const markAlertShownStatement = database.prepare(`
@@ -181,13 +200,18 @@ export function createDonationRepository(database: Database, now: () => Date = (
      * never returns `alertTriggered: true` a second time. Updates that would move
      * the status backwards are ignored.
      *
+     * The alert also waits until the amount received is known, and the credited
+     * amount follows every later IPN, so it is right whichever status fires it.
+     *
      * @param publicId The donation's public id, which NOWPayments echoes as `order_id`.
      * @param threshold The status from which a payment earns its alert.
+     * @param tolerancePercent How far short a payment may fall and still count in full.
      */
     applyPaymentUpdate(
       publicId: string,
       update: PaymentUpdate,
       threshold: AlertThresholdStatus,
+      tolerancePercent = 0,
     ): PaymentUpdateResult {
       return runInTransaction(database, () => {
         const row = findByPublicIdStatement.get(publicId) as DonationRow | undefined;
@@ -204,14 +228,28 @@ export function createDonationRepository(database: Database, now: () => Date = (
           return { outcome: 'stale', donation: current } as const;
         }
 
+        const samePayment = current.nowpaymentsPaymentId === update.paymentId;
+        // An IPN with no usable amount, or 0, does not undo what this payment already showed.
+        const knownCredit = samePayment ? current.creditedMinor : null;
+        const received = knownCredit !== null && update.received?.numerator === 0n ? null : update.received;
+        const reportedCredit = creditFor(current, received, tolerancePercent);
+        if (!canReplacePayment(current, update, reportedCredit ?? 0)) {
+          return { outcome: 'other-payment', donation: current } as const;
+        }
+        const credited = reportedCredit ?? knownCredit;
+
         const timestamp = now().toISOString();
         const alertTriggered =
-          current.alertTriggeredAt === null && reachesAlertThreshold(update.status, threshold);
+          current.alertTriggeredAt === null &&
+          reachesAlertThreshold(update.status, threshold) &&
+          credited !== null &&
+          credited > 0;
         const updatedRow = applyPaymentStatement.get(
           update.status,
           update.paymentId,
-          update.payCurrency,
+          update.payCurrency ?? (samePayment ? current.payCurrency : null),
           update.actuallyPaid,
+          credited,
           alertTriggered ? timestamp : null,
           timestamp,
           publicId,
@@ -222,6 +260,7 @@ export function createDonationRepository(database: Database, now: () => Date = (
 
     /**
      * Alerts that were triggered but never reported as shown, oldest first.
+     * Leaves out donations since refunded, failed or expired.
      *
      * @param triggeredSince ISO timestamp; older pending alerts are left out so an
      *   overlay opened after a long gap does not replay a backlog of stale alerts.
@@ -276,6 +315,21 @@ export function createDonationRepository(database: Database, now: () => Date = (
   };
 }
 
+/** Whether an update may overwrite the payment recorded on the donation. */
+function canReplacePayment(current: Donation, update: PaymentUpdate, credit: number): boolean {
+  if (current.nowpaymentsPaymentId === update.paymentId) {
+    // A payment whose coin changed received the wrong asset. Its amount may be
+    // measured against a price in the first coin, making a small sum look large.
+    return (
+      current.payCurrency === null ||
+      update.payCurrency === null ||
+      current.payCurrency.toLowerCase() === update.payCurrency.toLowerCase()
+    );
+  }
+  if ((current.creditedMinor ?? 0) === 0 || isUnpaidOutcome(current.status)) return true;
+  return !isUnpaidOutcome(update.status) && credit >= (current.creditedMinor ?? 0);
+}
+
 /** 128 random bits, URL-safe. Unguessable, so a donation id grants nothing. */
 function generatePublicId(): string {
   return randomBytes(16).toString('base64url');
@@ -288,6 +342,7 @@ function toDonation(row: DonationRow): Donation {
     donorName: row.donor_name,
     message: row.message,
     amountMinor: row.amount_minor,
+    creditedMinor: row.credited_minor,
     currency: row.currency,
     status: row.status,
     nowpaymentsInvoiceId: row.nowpayments_invoice_id,

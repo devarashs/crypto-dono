@@ -120,6 +120,9 @@ const environmentSchema = z.object({
   // money is real. "confirming" alerts sooner, as soon as the transaction is
   // seen, at the small risk of alerting for one that never confirms.
   ALERT_ON_STATUS: z.preprocess(emptyAsUnset, z.enum(alertThresholdStatuses).default('confirmed')),
+  // Whole percent. A payment at most this much short counts in full; a bigger
+  // shortfall is credited for what arrived. Capped so it cannot hide real ones.
+  UNDERPAYMENT_TOLERANCE_PERCENT: z.preprocess(emptyAsUnset, z.coerce.number().int().min(0).max(20).default(5)),
   // The overlay URL is the only thing protecting the alert feed, so it must be
   // long and random, not a memorable word.
   OVERLAY_TOKEN: z.preprocess(
@@ -286,6 +289,8 @@ export type Config = {
   };
   /** Payment status from which a donation shows its alert. */
   readonly alertOnStatus: AlertThresholdStatus;
+  /** How far short, in percent, a payment may fall and still count in full. */
+  readonly underpaymentTolerancePercent: number;
   /** Secret path segment of the OBS overlay URL. */
   readonly overlayToken: string;
   readonly alert: {
@@ -506,6 +511,7 @@ export function loadConfig(
       sandbox: variables.NOWPAYMENTS_SANDBOX,
     },
     alertOnStatus: variables.ALERT_ON_STATUS,
+    underpaymentTolerancePercent: variables.UNDERPAYMENT_TOLERANCE_PERCENT,
     overlayToken: variables.OVERLAY_TOKEN,
     alert: {
       durationMs: variables.ALERT_DURATION_SECONDS * 1000,

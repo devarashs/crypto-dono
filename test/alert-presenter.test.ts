@@ -120,7 +120,8 @@ describe('donationToAlertSource', () => {
       publicId: 'p1',
       donorName: 'Ann',
       message: 'gg',
-      amountMinor: 123456,
+      amountMinor: 200000,
+      creditedMinor: 123456,
       currency: 'usd',
       sound: null,
       nowpaymentsPaymentId: 'not for overlays',
@@ -135,7 +136,7 @@ describe('donationToAlertSource', () => {
   });
 
   it('carries the sound a soundboard purchase paid for', () => {
-    const donation = { publicId: 'p2', donorName: 'Bo', message: '', amountMinor: 250, currency: 'usd', sound: { id: 'airhorn', name: 'Air horn' } } as Donation;
+    const donation = { publicId: 'p2', donorName: 'Bo', message: '', amountMinor: 250, creditedMinor: 250, currency: 'usd', sound: { id: 'airhorn', name: 'Air horn' } } as Donation;
     expect(donationToAlertSource(donation)).toMatchObject({ id: 'p2', sound: { id: 'airhorn', name: 'Air horn' } });
   });
 });

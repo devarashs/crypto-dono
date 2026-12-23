@@ -1,3 +1,4 @@
+import { paidInFull } from './support/payments.ts';
 import { createInMemoryStore } from './support/in-memory-store.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -161,7 +162,7 @@ describe('app', () => {
       const { publicId } = context!.donations.create({ donorName, message: 'secret message', amountMinor, currency: 'usd', showOnLeaderboard });
       context!.donations.applyPaymentUpdate(
         publicId,
-        { status: 'finished', paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+        { status: 'finished', paymentId: `p-${publicId}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
         'confirmed',
       );
     }

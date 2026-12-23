@@ -225,6 +225,22 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX chat_messages_user ON chat_messages (platform, user_id);
     `,
   },
+  {
+    version: 12,
+    description: 'Record the amount each donation is credited for',
+    sql: `
+      -- What was received, in minor units; amount_minor is what was asked for.
+      -- NULL means not known, which never counts for anything.
+      ALTER TABLE donations ADD COLUMN credited_minor INTEGER CHECK (credited_minor >= 0);
+      -- Earlier rows did not record enough to work the amount out. 'finished' is
+      -- NOWPayments' word for paid, so those keep their amount. The rest stay
+      -- unknown: their next IPN, or one resent from the dashboard, fills it in.
+      UPDATE donations SET credited_minor = amount_minor WHERE status = 'finished';
+      DROP INDEX donations_biggest;
+      CREATE INDEX donations_biggest ON donations (credited_minor DESC, alert_triggered_at)
+        WHERE show_on_leaderboard = 1 AND alert_triggered_at IS NOT NULL;
+    `,
+  },
 ];
 
 /** The schema version a freshly opened database ends up at. */
