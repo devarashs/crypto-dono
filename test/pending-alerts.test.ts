@@ -117,7 +117,7 @@ describe('alerts that arrive with no overlay connected', () => {
     expect(await connectOverlay(app)).toEqual([]);
   });
 
-  it('keeps alerts of every kind over a restart, in the order they came', async () => {
+  it('keeps alerts of every kind over a restart, donations first, each in the order they came', async () => {
     const app = await start();
     await deliverSub(app, 'First');
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -126,7 +126,7 @@ describe('alerts that arrive with no overlay connected', () => {
     await deliverSub(app, 'Third');
 
     const restarted = await start();
-    expect(names(await connectOverlay(restarted))).toEqual(['First', 'Second', 'Third']);
+    expect(names(await connectOverlay(restarted))).toEqual(['Second', 'First', 'Third']);
     await acknowledge(restarted, donation);
     expect(names(await connectOverlay(restarted))).toEqual(['First', 'Third']);
   });
@@ -159,6 +159,86 @@ describe('alerts that arrive with no overlay connected', () => {
       payload: 'kind=sub&platform=twitch',
     });
     expect(await connectOverlay(app)).toEqual([]);
+  });
+});
+
+describe('skipping waiting events from the admin page', () => {
+  const password = 'correct horse battery staple';
+  let store: Store;
+  let app: FastifyInstance;
+  let cookie: string;
+  const skipped: string[] = [];
+  let eventSkips = 0;
+
+  async function start(environment: Record<string, string> = {}): Promise<void> {
+    store = createInMemoryStore();
+    skipped.length = 0;
+    eventSkips = 0;
+    const alertHub = createAlertHub();
+    alertHub.subscribeToSkips((id) => skipped.push(id));
+    alertHub.subscribeToEventSkips(() => (eventSkips += 1));
+    app = buildApp(configWith({ ADMIN_PASSWORD: password, BANNED_WORDS: 'darn', ...environment }), {
+      ...store,
+      nowPayments: { createInvoice: async () => ({ invoiceId: '1', invoiceUrl: 'https://nowpayments.io/x' }) },
+      alertHub,
+      adminSessionSecret: 'a'.repeat(64),
+    });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/admin/login',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ password }).toString(),
+    });
+    const session = response.cookies.find((candidate) => candidate.name === 'crypto_dono_admin')!;
+    cookie = `${session.name}=${session.value}`;
+  }
+  afterEach(() => app.close());
+
+  const follow = (name: string) => store.eventLog.record({ platform: 'twitch', kind: 'follow', actorName: name }, `twitch-${name}`, true);
+  const adminPage = async () => (await app.inject({ method: 'GET', url: '/admin', headers: { cookie } })).body;
+  const post = (url: string, headers: Record<string, string> = { cookie }) => app.inject({ method: 'POST', url, headers });
+  const waiting = () => store.eventLog.listPendingAlerts('1970-01-01T00:00:00.000Z').map((event) => event.actorName);
+
+  it('lists what is waiting, filtered as on stream, and skips one', async () => {
+    await start();
+    expect(await adminPage()).toContain('No events are waiting.');
+    follow('darn <b>Ann');
+    follow('Bob');
+    const page = await adminPage();
+    expect(page).toContain('**** &lt;b&gt;Ann just followed');
+    expect(page).toContain('Bob just followed');
+
+    const response = await post('/admin/events/twitch-Bob/skip');
+    expect(response.headers.location).toBe('/admin?notice=event-skipped');
+    expect(skipped).toEqual(['twitch-Bob']);
+    expect(waiting()).toEqual(['darn <b>Ann']);
+  });
+
+  it('skips all waiting events at once, and no donation', async () => {
+    await start();
+    for (let index = 0; index < 30; index += 1) follow(`Follower${index}`);
+    const donation = await paidDonation(store, 'Donor');
+    // A long list is cut short rather than filling the page.
+    expect(await adminPage()).toContain('and 20 more');
+
+    expect((await post('/admin/events/skip-all')).headers.location).toBe('/admin?notice=events-skipped');
+    expect(waiting()).toEqual([]);
+    expect(eventSkips).toBe(1);
+    expect(store.donations.findByPublicId(donation)?.alertShownAt).toBeNull();
+  });
+
+  it('can also empty an open overlay when events are set not to wait', async () => {
+    await start({ EVENT_REPLAY_MINUTES: '0' });
+    expect(await adminPage()).toContain('action="/admin/events/skip-all"');
+  });
+
+  it('needs the admin session', async () => {
+    await start();
+    follow('Ann');
+    for (const url of ['/admin/events/twitch-Ann/skip', '/admin/events/skip-all']) {
+      expect((await post(url, {})).headers.location).toBe('/admin/login');
+    }
+    expect(waiting()).toEqual(['Ann']);
   });
 });
 

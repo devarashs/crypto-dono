@@ -36,6 +36,7 @@ export function createEventLog(database: Database, now: () => Date = () => new D
       (alert_id, platform, kind, actor_name, months, count, bits, kicks, viewers, message, received_at, alert_pending)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const markAllShownStatement = database.prepare('UPDATE stream_events SET alert_pending = 0 WHERE alert_pending = 1');
   const pruneStatement = database.prepare('DELETE FROM stream_events WHERE received_at < ?');
   const recentStatement = database.prepare('SELECT * FROM stream_events ORDER BY received_at DESC, id DESC LIMIT ?');
   const pendingStatement = database.prepare(
@@ -85,6 +86,11 @@ export function createEventLog(database: Database, now: () => Date = () => new D
     /** Records that an overlay finished showing the alert. Safe to repeat, and for ids that are not events. */
     markAlertShown(alertId: string): void {
       markShownStatement.run(alertId);
+    },
+
+    /** Leaves no event alert to be shown, however old. */
+    markAllAlertsShown(): void {
+      markAllShownStatement.run();
     },
   };
 }

@@ -42,6 +42,36 @@ describe('overlay alert queue', () => {
     });
   });
 
+  describe('donations and events', () => {
+    const eventCard = (name: string) => ({ kind: 'follow', headline: [{ text: `${name} just followed`, emphasis: false }], durationMs: 1000 }) as const;
+
+    it('shows a new donation before the events that are waiting, without interrupting one', async () => {
+      overlay = await openOverlay(browser);
+      overlay.publish('raid', '', { ...eventCard('Raider'), kind: 'raid' });
+      for (let index = 0; index < 300; index += 1) overlay.publish(`sub-${index}`, '', eventCard(`Sub${index}`));
+      await overlay.waitUntilShown('Raider');
+      overlay.publish('d1', 'Ann');
+      overlay.publish('d2', '', { kind: 'sound', headline: [{ text: 'Bob played Horn', emphasis: false }], durationMs: 300 });
+      await overlay.waitUntilShown('Raider', 'Ann', 'Bob', 'Sub0', 'Sub1');
+      const [raiderShown, raiderRemoved] = await overlay.actions();
+      expect(raiderRemoved!.at - raiderShown!.at).toBeGreaterThan(1000);
+    });
+
+    it('drops every waiting event at once, but no donation, nor the event on screen', async () => {
+      overlay = await openOverlay(browser);
+      overlay.publish('raid', '', eventCard('Raider'));
+      overlay.publish('sub', '', eventCard('Sub'));
+      overlay.publish('d1', 'Ann');
+      await overlay.waitUntilShown('Raider');
+      overlay.skipWaitingEvents();
+      await overlay.waitUntilShown('Raider', 'Ann');
+      await overlay.waitUntilIdle();
+      expect(await overlay.shown()).toEqual(['Raider', 'Ann']);
+      const [raiderShown, raiderRemoved] = await overlay.actions();
+      expect(raiderRemoved!.at - raiderShown!.at).toBeGreaterThan(1000);
+    });
+  });
+
   describe('skip', () => {
     it('drops an alert that is still waiting', async () => {
       overlay = await openOverlay(browser, { durationMs: 1000 });
@@ -118,7 +148,7 @@ describe('overlay alert queue', () => {
   });
 
   describe('reconnect', () => {
-    it('shows subs and other events that were missed, among the donations, once', async () => {
+    it('shows subs and other events that were missed, after the donations, once', async () => {
       overlay = await openOverlay(browser);
       await overlay.stopServer();
       const event = (kind: 'sub' | 'follow', actorName: string) =>
@@ -131,7 +161,7 @@ describe('overlay alert queue', () => {
       await overlay.startServerAgain();
       await expect
         .poll(async () => (await overlay!.actions()).filter((action) => action.type === 'shown').map((action) => action.text), { timeout: 30_000 })
-        .toEqual([expect.stringContaining('Subby'), expect.stringContaining('Donor'), expect.stringContaining('Follower')]);
+        .toEqual([expect.stringContaining('Donor'), expect.stringContaining('Subby'), expect.stringContaining('Follower')]);
       await expect.poll(() => overlay!.eventLog.listPendingAlerts('1970-01-01T00:00:00.000Z'), { timeout: 15_000 }).toEqual([]);
 
       await overlay.stopServer();
