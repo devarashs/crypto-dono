@@ -121,7 +121,7 @@ describe('upgrading a populated database', () => {
   it('gives every known payment a row and changes no donation', () => {
     const database = populated();
     const donationsBefore = donationRows(database);
-    applyMigrations(database, migrations);
+    applyMigrations(database, migrations.filter((migration) => migration.version <= 14));
     expect(donationRows(database)).toEqual(donationsBefore);
     expect(database.prepare('SELECT payment_id, status, actually_paid, carried_minor FROM payments ORDER BY payment_id').all()).toEqual([
       { payment_id: 'p1', status: 'waiting', actually_paid: '0', carried_minor: 0 },

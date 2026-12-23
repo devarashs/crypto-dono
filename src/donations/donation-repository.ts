@@ -48,6 +48,11 @@ export type Donation = {
   readonly alertTriggeredAt: string | null;
   /** When an overlay reported the alert as shown; `null` while it is pending. */
   readonly alertShownAt: string | null;
+  /**
+   * Set when a status check, not a callback, made the donation count: `credited`
+   * if it was by then too old to alert. Its alert then counts as dealt with.
+   */
+  readonly recovery: 'alerted' | 'credited' | null;
   /** False when the donor opted out of the public leaderboard. */
   readonly showOnLeaderboard: boolean;
   /** The soundboard sound this donation paid for, as listed then; `null` for a plain donation. */
@@ -78,7 +83,7 @@ export type PaymentUpdateResult =
   | { readonly outcome: 'coin-changed'; readonly donation: Donation }
   /** Recorded for the streamer to see, but credits nothing. */
   | { readonly outcome: 'repeat-deposit'; readonly donation: Donation }
-  | { readonly outcome: 'applied'; readonly donation: Donation; readonly alertTriggered: boolean };
+  | { readonly outcome: 'applied'; readonly donation: Donation; readonly alertTriggered: boolean; readonly creditedTooLateToAlert: boolean };
 
 export type NewDonation = {
   readonly donorName: string;
@@ -106,6 +111,7 @@ type DonationRow = {
   actually_paid: string | null;
   alert_triggered_at: string | null;
   alert_shown_at: string | null;
+  recovery: 'alerted' | 'credited' | null;
   show_on_leaderboard: number;
   sound_id: string | null;
   sound_name: string | null;
@@ -132,7 +138,8 @@ export function createDonationRepository(database: Database, now: () => Date = (
   const applyPaymentStatement = database.prepare(`
     UPDATE donations
     SET status = ?, nowpayments_payment_id = ?, pay_currency = ?, actually_paid = ?, credited_minor = ?,
-        alert_triggered_at = COALESCE(alert_triggered_at, ?), updated_at = ?
+        alert_triggered_at = COALESCE(alert_triggered_at, ?), alert_shown_at = COALESCE(alert_shown_at, ?),
+        recovery = COALESCE(recovery, ?), updated_at = ?
     WHERE public_id = ?
     RETURNING *
   `);
@@ -240,6 +247,9 @@ export function createDonationRepository(database: Database, now: () => Date = (
      * @param publicId The donation's public id, which NOWPayments echoes as `order_id`.
      *   `null` when it did not; a repeat deposit is then placed by its parent.
      * @param threshold The status from which a payment earns its alert.
+     * @param statusCheck Set when NOWPayments was asked rather than called. What it
+     *   finds is always credited, but a donation older than this gets no alert: by
+     *   then it would only puzzle the stream.
      * @param tolerancePercent How far short a payment may fall and still count in full.
      */
     applyPaymentUpdate(
@@ -247,6 +257,7 @@ export function createDonationRepository(database: Database, now: () => Date = (
       update: PaymentUpdate,
       threshold: AlertThresholdStatus,
       tolerancePercent = 0,
+      statusCheck?: { readonly alertMaxAgeMs: number },
     ): PaymentUpdateResult {
       return runInTransaction(database, () => {
         const parent = update.parentPaymentId === null ? undefined : ledger.find(update.parentPaymentId);
@@ -292,21 +303,27 @@ export function createDonationRepository(database: Database, now: () => Date = (
 
         const summary = summarisePayments(current, ledger.forDonation(current.id), threshold, tolerancePercent);
         // A repeat deposit earns nothing, so it must not use up the one alert either.
-        const alertTriggered =
+        const startsToCount =
           parentPaymentId === null && current.alertTriggeredAt === null && (summary.creditedMinor ?? 0) > 0;
+        const tooLate =
+          statusCheck !== undefined && Date.parse(timestamp) - Date.parse(current.createdAt) >= statusCheck.alertMaxAgeMs;
+        const alertTriggered = startsToCount && !tooLate;
         const updatedRow = applyPaymentStatement.get(
           summary.payment?.status ?? 'created',
           summary.payment?.paymentId ?? null,
           summary.payment?.payCurrency ?? null,
           summary.payment?.actuallyPaid ?? null,
           summary.creditedMinor,
-          alertTriggered ? timestamp : null,
+          // Also what puts the donation on the boards, so set with or without an alert.
+          startsToCount ? timestamp : null,
+          startsToCount && tooLate ? timestamp : null,
+          startsToCount && statusCheck !== undefined ? (tooLate ? 'credited' : 'alerted') : null,
           timestamp,
           current.publicId,
         ) as DonationRow;
         const donation = toDonation(updatedRow);
         return parentPaymentId === null
-          ? ({ outcome: 'applied', donation, alertTriggered } as const)
+          ? ({ outcome: 'applied', donation, alertTriggered, creditedTooLateToAlert: startsToCount && tooLate } as const)
           : ({ outcome: 'repeat-deposit', donation } as const);
       });
     },
@@ -435,6 +452,7 @@ function toDonation(row: DonationRow): Donation {
     actuallyPaid: row.actually_paid,
     alertTriggeredAt: row.alert_triggered_at,
     alertShownAt: row.alert_shown_at,
+    recovery: row.recovery,
     showOnLeaderboard: row.show_on_leaderboard === 1,
     sound: row.sound_id === null || row.sound_name === null ? null : { id: row.sound_id, name: row.sound_name },
     createdAt: row.created_at,

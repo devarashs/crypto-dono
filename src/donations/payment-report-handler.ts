@@ -7,6 +7,7 @@
  */
 import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from '../config.ts';
+import type { SignatureVariant } from '../nowpayments/ipn-signature.ts';
 import type { PaymentReport } from '../nowpayments/payment-report.ts';
 import { donationStatuses, type Donation, type DonationRepository, type DonationStatus } from './donation-repository.ts';
 import { reachesAlertThreshold } from './payment-status.ts';
@@ -14,24 +15,26 @@ import { reachesAlertThreshold } from './payment-status.ts';
 export type PaymentReportHandler = (
   report: PaymentReport,
   log: FastifyBaseLogger,
-  /** Added to every log line, e.g. where the report came from. */
-  context: Readonly<Record<string, unknown>>,
+  /** Where the report came from; added to every log line. */
+  origin: { readonly source: 'callback'; readonly signatureVariant: SignatureVariant } | { readonly source: 'status check' },
 ) => void;
 
 const knownStatuses = new Set<string>(donationStatuses);
 const isPaymentStatus = (status: string): status is DonationStatus => knownStatuses.has(status) && status !== 'created';
 
 export function createPaymentReportHandler(dependencies: {
-  readonly config: Pick<Config, 'alertOnStatus' | 'underpaymentTolerancePercent'>;
+  readonly config: Pick<Config, 'alertOnStatus' | 'underpaymentTolerancePercent' | 'replay'>;
   readonly donations: Pick<DonationRepository, 'applyPaymentUpdate'>;
   /** Called once per donation, when its payment first reaches the alert threshold. */
   readonly onDonationAlert: (donation: Donation) => void;
+  /** Called instead when a status check found the payment too late for an alert. */
+  readonly onDonationCredited: (donation: Donation) => void;
 }): PaymentReportHandler {
-  const { config, donations, onDonationAlert } = dependencies;
+  const { config, donations, onDonationAlert, onDonationCredited } = dependencies;
 
-  return (payload, log, context) => {
+  return (payload, log, origin) => {
     const logContext = {
-      ...context,
+      ...origin,
       paymentId: payload.payment_id,
       parentPaymentId: payload.parent_payment_id,
       invoiceId: payload.invoice_id,
@@ -67,6 +70,8 @@ export function createPaymentReportHandler(dependencies: {
       },
       config.alertOnStatus,
       config.underpaymentTolerancePercent,
+      // As old as an alert may be and still show once OBS is back.
+      origin.source === 'status check' ? { alertMaxAgeMs: config.replay.donationsMs } : undefined,
     );
 
     switch (result.outcome) {
@@ -94,6 +99,10 @@ export function createPaymentReportHandler(dependencies: {
         log.info(logContext, 'Payment status updated');
         if (!result.donation.creditedMinor && reachesAlertThreshold(result.donation.status, config.alertOnStatus)) {
           log.warn(logContext, 'The payment report does not say how much was received, so nothing is credited yet');
+        }
+        if (result.creditedTooLateToAlert) {
+          log.info(logContext, 'Credited a payment found too late for an alert');
+          onDonationCredited(result.donation);
         }
         if (result.alertTriggered) {
           log.info(logContext, 'Donation alert triggered');

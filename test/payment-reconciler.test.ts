@@ -10,6 +10,7 @@ import { parsePaymentReport } from '../src/nowpayments/payment-report.ts';
 import { createInMemoryStore } from './support/in-memory-store.ts';
 
 const ipnSecret = 'ipn-secret-for-tests';
+const adminPassword = 'correct horse battery';
 const minute = 60_000;
 const hour = 60 * minute;
 const day = 24 * hour;
@@ -22,7 +23,9 @@ describe('payment reconciliation', () => {
   let remote: Map<string, Record<string, unknown> | Error>;
   let getPayment: ReturnType<typeof vi.fn<(id: string, signal?: AbortSignal) => Promise<ReturnType<typeof parsePaymentReport>>>>;
 
-  beforeEach(async () => {
+  beforeEach(() => start());
+
+  async function start(environment: Record<string, string> = {}) {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: new Date('2026-10-11T12:00:00Z') });
     remote = new Map();
     alerts = [];
@@ -41,11 +44,13 @@ describe('payment reconciliation', () => {
         NOWPAYMENTS_IPN_SECRET: ipnSecret,
         OVERLAY_TOKEN: 'overlay-token-for-tests-0123456789',
         LOG_LEVEL: 'fatal',
+        ADMIN_PASSWORD: adminPassword,
+        ...environment,
       }),
-      { ...store, alertHub, nowPayments: { createInvoice: vi.fn() }, paymentStatus: { getPayment } },
+      { ...store, alertHub, nowPayments: { createInvoice: vi.fn() }, paymentStatus: { getPayment }, adminSessionSecret: 'a'.repeat(64) },
     );
     await app.listen({ host: '127.0.0.1', port: 0 });
-  });
+  }
   afterEach(async () => {
     await app.close();
     vi.useRealTimers();
@@ -65,6 +70,17 @@ describe('payment reconciliation', () => {
     });
     expect(response.statusCode).toBe(200);
   }
+  async function adminPage(): Promise<string> {
+    const login = await app.inject({
+      method: 'POST', url: '/admin/login', payload: new URLSearchParams({ password: adminPassword }).toString(),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+    return (await app.inject({ method: 'GET', url: '/admin', headers: { cookie } })).body;
+  }
+  const board = () => store.leaderboard.biggest('usd', 10).map((row) => row.amountMinor);
+  const waitingAlerts = () => store.donations.listPendingAlerts('2000-01-01');
+
   /** Lets time pass a minute at a time, so each run finishes before the next. */
   async function pass(duration: number, step = minute) {
     for (let elapsed = 0; elapsed < duration; elapsed += step) {
@@ -80,6 +96,7 @@ describe('payment reconciliation', () => {
     await pass(10 * minute);
     expect(alerts).toMatchObject([{ id, amount: '$5.00' }]);
     expect(store.donations.findByPublicId(id)).toMatchObject({ status: 'finished', creditedMinor: 500 });
+    expect(await adminPage()).toContain('Found by a status check');
 
     await callback(payment(id, '1', 'finished', 1));
     await pass(day, 10 * minute);
@@ -99,10 +116,10 @@ describe('payment reconciliation', () => {
     const id = create();
     await callback(payment(id, '1', 'expired', 0));
     remote.set('1', payment(id, '1', 'expired', 0));
-    await pass(2 * day, 10 * minute);
+    await pass(2 * hour);
     expect(alerts).toEqual([]);
     remote.set('1', payment(id, '1', 'partially_paid', 0.5));
-    await pass(day, 10 * minute);
+    await pass(2 * hour);
     expect(alerts).toMatchObject([{ amount: '$2.50' }]);
   });
 
@@ -131,6 +148,50 @@ describe('payment reconciliation', () => {
     await callback(payment(id, '1', 'failed', 0));
     expect(alerts).toMatchObject([{ amount: '$2.50' }]);
     expect(store.donations.findByPublicId(id)).toMatchObject({ status: 'partially_paid', creditedMinor: 250 });
+  });
+
+  it('credits a payment found days later without surprising the stream', async () => {
+    const id = create();
+    await callback(payment(id, '1', 'waiting', 0));
+    remote.set('1', payment(id, '1', 'waiting', 0));
+    await pass(2 * day, 10 * minute);
+    remote.set('1', payment(id, '1', 'confirmed', 0.5));
+    await pass(day, 10 * minute);
+    expect(board()).toEqual([250]);
+    // A later status, by callback, does not bring the alert back either.
+    await callback(payment(id, '1', 'finished', 1));
+    expect(board()).toEqual([500]);
+    expect(alerts).toEqual([]);
+    expect(waitingAlerts()).toEqual([]);
+    const page = await adminPage();
+    expect(page).toContain('Found by a status check, too late to alert');
+    expect(page).toContain('Replay alert');
+    expect(page).not.toContain('Alert shown');
+  });
+
+  it('takes the age limit from DONATION_REPLAY_MINUTES', async () => {
+    await app.close();
+    await start({ DONATION_REPLAY_MINUTES: '30' });
+    const [early, late] = [create(), create()];
+    await callback(payment(early, '1', 'waiting', 0));
+    await callback(payment(late, '2', 'waiting', 0));
+    remote.set('1', payment(early, '1', 'finished', 1));
+    remote.set('2', payment(late, '2', 'waiting', 0));
+    await pass(40 * minute);
+    remote.set('2', payment(late, '2', 'finished', 1));
+    await pass(hour);
+    expect(alerts.map((alert) => alert.id)).toEqual([early]);
+    expect(board()).toEqual([500, 500]);
+  });
+
+  it('still alerts for a callback, however old the donation', async () => {
+    const id = create();
+    await callback(payment(id, '1', 'waiting', 0));
+    remote.set('1', payment(id, '1', 'waiting', 0));
+    await pass(2 * day, 10 * minute);
+    await callback(payment(id, '1', 'finished', 1));
+    expect(alerts).toHaveLength(1);
+    expect(await adminPage()).not.toContain('Found by a status check');
   });
 
   it('asks less and less often, and stops after 14 days', async () => {

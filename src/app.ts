@@ -18,7 +18,7 @@ import { createEventPresenter } from './events/event-presenter.ts';
 import { createPendingAlerts } from './alerts/pending-alerts.ts';
 import type { StreamEvent } from './events/stream-event.ts';
 import type { Config } from './config.ts';
-import type { DonationRepository } from './donations/donation-repository.ts';
+import type { Donation, DonationRepository } from './donations/donation-repository.ts';
 import { createPaymentReconciler } from './donations/payment-reconciler.ts';
 import { createPaymentReportHandler } from './donations/payment-report-handler.ts';
 import type { LeaderboardQueries } from './donations/leaderboard.ts';
@@ -224,10 +224,14 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
     donations: dependencies.donations,
     onDonationAlert: (donation) => {
       publishAlert(presentAlert(donationToAlertSource(donation)));
-      const item = activityFromDonation(donation);
-      if (item !== null) dashboardHub.publish({ type: 'activity', item });
+      publishActivity(donation);
     },
+    onDonationCredited: publishActivity,
   });
+  function publishActivity(donation: Donation): void {
+    const item = activityFromDonation(donation);
+    if (item !== null) dashboardHub.publish({ type: 'activity', item });
+  }
   app.register(async (scope) => {
     registerWebhookRoutes(scope, { config, handleReport });
   });

@@ -330,12 +330,19 @@ twice a day, until 14 days after the payment was first seen. This recovers most
 missed webhooks, and money sent after a payment expired, for which NOWPayments
 sends no webhook. It needs no setting beyond `NOWPAYMENTS_API_KEY`.
 
+What it finds always counts. It alerts on stream only if the donation is younger
+than `DONATION_REPLAY_MINUTES` (a day by default); the admin page marks an older
+one "Found by a status check, too late to alert", with a button to show the alert
+anyway.
+
 It cannot recover a payment whose **first** webhook never arrived, because it does
 not know that payment exists. Looking one up needs your NOWPayments password,
 which the service does not ask for. After a long outage, compare the payments
-history in your NOWPayments dashboard with `/admin?all=1`: a paid donation that
-still says "Checkout not started" is one of these. Resend its webhook from the
-dashboard.
+history in your NOWPayments dashboard with `/admin?all=1`. Look for a payment
+that arrived there while its donation here is not marked paid. It usually says
+"Checkout not started", but if the donor switched coins and only the first coin's
+webhook arrived, it says "Waiting for payment" or "Expired". Resend the webhook of
+the payment that arrived from the dashboard.
 
 **Run it behind a reverse proxy or tunnel, never with its port open directly to
 the internet.** The service trusts the `X-Forwarded-For` and `X-Forwarded-Proto`

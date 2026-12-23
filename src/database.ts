@@ -295,11 +295,14 @@ export const migrations: readonly Migration[] = [
   },
   {
     version: 15,
-    description: 'Record when NOWPayments was last asked about a payment',
+    description: 'Record when NOWPayments was last asked about a payment, and what that found',
     sql: `
       -- NULL until the first time; callbacks move updated_at instead.
       ALTER TABLE payments ADD COLUMN checked_at TEXT;
       CREATE INDEX payments_created_at ON payments (created_at);
+      -- Set when asking, not a callback, is what made the donation count:
+      -- 'credited' if it was by then too old to alert on stream.
+      ALTER TABLE donations ADD COLUMN recovery TEXT CHECK (recovery IN ('alerted', 'credited'));
     `,
   },
 ];
