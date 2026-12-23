@@ -112,10 +112,14 @@ watch your alert feed or send test alerts. Do not show it on stream.
 ### Alerts while OBS is closed
 
 Alerts that arrive while no overlay is connected, because OBS is closed or
-restarting, wait and show once when it is back, in the order they came. Donations
-wait up to a day. Follows, subs, bits, Kicks and raids wait up to an hour, so a night
-of follows does not flood the start of your next stream. Change this with
-`DONATION_REPLAY_MINUTES` and `EVENT_REPLAY_MINUTES`.
+restarting, wait and show once when it is back. Donations go first, then the rest,
+each in the order they came; a new donation also goes before events that are still
+waiting for their turn. The admin page lists waiting events and can skip one or all
+of them.
+
+Donations wait up to a day. Follows, subs, bits, Kicks and raids wait up to an hour,
+so a night of follows does not flood the start of your next stream. Change this
+with `DONATION_REPLAY_MINUTES` and `EVENT_REPLAY_MINUTES`.
 
 ## Customising alerts
 

@@ -336,16 +336,22 @@ export function applyMigrations(database: Database, pending: readonly Migration[
 }
 
 /**
- * Which migrations have run. A database from before the table ran every one up to
- * its `user_version`, including any this version of the code does not know.
+ * Which migrations have run.
+ *
+ * Versions of this code from before the table run every migration up to
+ * `user_version` without listing them. That covers a database from before the
+ * table, and one that such a version opened after the table was made. So whatever
+ * `user_version` says beyond the highest one listed has run too, including any this
+ * version of the code does not know. A gap below the highest has not.
  */
 function readAppliedMigrations(database: Database): Set<number> {
   runInTransaction(database, () => {
-    const exists = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
-    if (exists !== undefined) return;
-    database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY) STRICT');
+    database.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY) STRICT');
+    const { highest } = database.prepare('SELECT COALESCE(MAX(version), 0) AS highest FROM schema_migrations').get() as {
+      highest: number;
+    };
     const insert = database.prepare('INSERT INTO schema_migrations (version) VALUES (?)');
-    for (let version = 1; version <= readSchemaVersion(database); version += 1) insert.run(version);
+    for (let version = highest + 1; version <= readSchemaVersion(database); version += 1) insert.run(version);
   });
   const rows = database.prepare('SELECT version FROM schema_migrations').all() as { version: number }[];
   return new Set(rows.map((row) => row.version));

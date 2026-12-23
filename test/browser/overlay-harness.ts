@@ -87,6 +87,7 @@ export async function openOverlay(
     },
 
     skip: (id: string) => alertHub.skip(id),
+    skipWaitingEvents: () => alertHub.skipWaitingEvents(),
 
     isAcknowledged: (id: string) => store.donations.findByPublicId(id)?.alertShownAt != null,
 
