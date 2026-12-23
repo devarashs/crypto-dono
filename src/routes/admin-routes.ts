@@ -8,6 +8,8 @@
  *   GET  /admin                           donation history (?before=<id>&all=1)
  *   POST /admin/donations/:id/replay      show a donation's alert again
  *   POST /admin/donations/:id/skip        drop a pending alert, also from live overlays
+ *   POST /admin/events/:id/skip           drop a waiting follow, sub, ... alert
+ *   POST /admin/events/skip-all           drop all of them; donations stay
  *   GET  /admin/{twitch,kick}/connect     start linking a channel (redirects to the platform)
  *   GET  /admin/{twitch,kick}/callback    where the platform sends the streamer back
  *   POST /admin/{twitch,kick}/disconnect  unlink the channel and stop its alerts
@@ -40,6 +42,7 @@ import type { HealthPlatform, SubscriptionHealth } from '../platforms/subscripti
 import { registerLiveDashboardRoutes, type LiveDashboardDependencies } from './live-dashboard-routes.ts';
 import type { PlatformStatus } from '../web/admin-pages.ts';
 import type { AlertHub } from '../alerts/alert-hub.ts';
+import type { PendingAlerts } from '../alerts/pending-alerts.ts';
 import { donationToAlertSource, type AlertPresenter, type PresentedAlert } from '../alerts/alert-presenter.ts';
 import type { Config } from '../config.ts';
 import type { DonationRepository } from '../donations/donation-repository.ts';
@@ -58,6 +61,7 @@ export type AdminRouteDependencies = {
   readonly config: Config & { readonly adminPassword: string };
   readonly donations: DonationRepository;
   readonly alertHub: AlertHub;
+  readonly pendingAlerts: PendingAlerts;
   readonly presentAlert: AlertPresenter;
   readonly publishAlert: (presented: PresentedAlert) => void;
   /** Signs the session cookie; at least 32 characters. */
@@ -106,10 +110,12 @@ const notices: Readonly<Record<string, string>> = {
   'kick-failed': 'Kick could not be reached or refused the request. Check the server log and try again.',
   'kick-expired': 'That Kick sign-in took too long or was already used. Click Connect Kick again.',
   'kick-disconnected': 'Kick disconnected. Its alerts have stopped.',
+  'event-skipped': 'Event skipped. It will not be shown.',
+  'events-skipped': 'All waiting events skipped. Donations are still shown.',
 };
 
 export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRouteDependencies): void {
-  const { config, donations, alertHub, presentAlert, publishAlert, connections, twitch, kick, subscriptionHealth } = dependencies;
+  const { config, donations, alertHub, pendingAlerts, presentAlert, publishAlert, connections, twitch, kick, subscriptionHealth } = dependencies;
   const now = dependencies.now ?? Date.now;
   const twitchRedirectUri = `${config.publicBaseUrl}/admin/twitch/callback`;
   const kickRedirectUri = `${config.publicBaseUrl}/admin/kick/callback`;
@@ -267,6 +273,12 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
           testAlertUrl: `${overlayPath}/test`,
           twitch: platformStatus('twitch', twitch !== undefined),
           kick: platformStatus('kick', kick !== undefined),
+          waitingEvents: pendingAlerts.waitingEvents(new Date(now())).map((alert) => ({
+            id: alert.id,
+            text: (alert.headline ?? []).map((part) => part.text).join(''),
+          })),
+          // Without waiting, an open overlay can still have a queue of its own.
+          canSkipUnlistedEvents: config.replay.eventsMs === 0,
           ...(notice !== undefined && { notice }),
         }),
       );
@@ -402,5 +414,17 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
     donations.markAlertShown(donation.publicId);
     alertHub.skip(donation.publicId);
     return reply.redirect('/admin?notice=skipped', 303);
+  });
+
+  app.post<{ Params: { id: string } }>('/admin/events/:id/skip', { preHandler: requireAdmin }, async (request, reply) => {
+    pendingAlerts.markShown(request.params.id);
+    alertHub.skip(request.params.id);
+    return reply.redirect('/admin?notice=event-skipped', 303);
+  });
+
+  app.post('/admin/events/skip-all', { preHandler: requireAdmin }, async (_request, reply) => {
+    pendingAlerts.dropEvents();
+    alertHub.skipWaitingEvents();
+    return reply.redirect('/admin?notice=events-skipped', 303);
   });
 }

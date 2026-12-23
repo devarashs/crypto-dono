@@ -406,6 +406,9 @@ export function registerOverlayRoutes(app: FastifyInstance, dependencies: Overla
     const unsubscribeSkips = alertHub.subscribeToSkips((alertId) => {
       response.write(`event: skip\ndata: ${JSON.stringify({ id: alertId })}\n\n`);
     });
+    const unsubscribeEventSkips = alertHub.subscribeToEventSkips(() => {
+      response.write('event: skip-events\ndata: {}\n\n');
+    });
     for (const alert of pendingAlerts.list(now())) send(alert);
 
     const heartbeat = setInterval(() => response.write(': heartbeat\n\n'), heartbeatIntervalMs);
@@ -415,6 +418,7 @@ export function registerOverlayRoutes(app: FastifyInstance, dependencies: Overla
       clearInterval(heartbeat);
       unsubscribe();
       unsubscribeSkips();
+      unsubscribeEventSkips();
       request.log.info({ subscribers: alertHub.subscriberCount }, 'Overlay disconnected');
     });
   }

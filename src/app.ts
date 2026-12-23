@@ -186,6 +186,14 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
     return true;
   }
 
+  const pendingAlerts = createPendingAlerts({
+    donations: dependencies.donations,
+    ...(dependencies.eventLog !== undefined && { eventLog: dependencies.eventLog }),
+    presentAlert,
+    presentEvent,
+    replay: config.replay,
+  });
+
   function publishAlert(presented: PresentedAlert): void {
     prepareSpeech(presented);
     dependencies.alertHub.publish(presented.alert);
@@ -258,13 +266,7 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
       },
       config,
       donations: dependencies.donations,
-      pendingAlerts: createPendingAlerts({
-        donations: dependencies.donations,
-        ...(dependencies.eventLog !== undefined && { eventLog: dependencies.eventLog }),
-        presentAlert,
-        presentEvent,
-        replay: config.replay,
-      }),
+      pendingAlerts,
       alertHub: dependencies.alertHub,
       leaderboard: dependencies.leaderboard,
       presentAlert,
@@ -321,6 +323,7 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
         config: { ...config, adminPassword },
         donations: dependencies.donations,
         alertHub: dependencies.alertHub,
+        pendingAlerts,
         presentAlert,
         publishAlert,
         sessionSecret,
