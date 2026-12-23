@@ -293,10 +293,20 @@ is more than one.
 
 A **repeat deposit**, sent to the address of an earlier payment, is never counted
 automatically, because NOWPayments can report one as finished whatever its size.
-The money is still yours. The admin page lists the donation, even if nothing else
-was paid, with "Repeat deposit, not credited" and the payment id, which you can
-look up in NOWPayments' payments history. One that names neither a donation nor a
-payment known here only leaves a warning in the log.
+The admin page lists the donation, even if nothing else was paid, with "Repeat
+deposit, not credited" and the payment id. One that names neither a donation nor a
+payment known here only leaves a warning in the log. The same goes for a payment
+that is suddenly reported in **another coin**: it is not applied, and only the log
+says so.
+
+There is no button to credit either of these, and they stay off the boards. The
+money is still yours. What you can do:
+
+- Look the payment id up in NOWPayments' payments history to see what arrived. If
+  it is still waiting there for a decision, settle it there.
+- Thank the donor on stream with an alert from the test-alert page, where you type
+  the name, amount and message yourself. It does not change the leaderboard.
+- Send the money back from your own wallet if it was a mistake.
 
 **Updating from a version without this setting:**
 [deploy/preview-credited-amounts.sql](deploy/preview-credited-amounts.sql) shows,

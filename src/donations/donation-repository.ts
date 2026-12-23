@@ -172,20 +172,22 @@ export function createDonationRepository(database: Database, now: () => Date = (
     const known = ledger.find(donation.nowpaymentsPaymentId);
     if (known !== undefined && known.status === donation.status && known.actuallyPaid === donation.actuallyPaid) return;
     if (known !== undefined && known.donationId !== donation.id) return;
+    const sameCoin = known === undefined || !coinChanged(known, donation);
+    const kept = amountsToKeep(known, { ...(known ?? unknownAmounts), ...(sameCoin && { actuallyPaid: donation.actuallyPaid }) }, donation.currency);
     // The credit on the donation may come from its other payments, and counting
-    // it here as well would double it. Unknown is the safe reading then.
-    const isOnlyPayment = ledger.forDonation(donation.id).every((payment) => payment.paymentId === donation.nowpaymentsPaymentId);
+    // it here as well would double it. Unknown is the safe reading then. Repeat
+    // deposits never add to it.
+    const isOnlyPayment = ledger
+      .forDonation(donation.id)
+      .every((payment) => payment.paymentId === donation.nowpaymentsPaymentId || payment.parentPaymentId !== null);
     ledger.save({
       paymentId: donation.nowpaymentsPaymentId,
       donationId: donation.id,
       parentPaymentId: known?.parentPaymentId ?? null,
-      status: donation.status,
-      payCurrency: donation.payCurrency,
-      priceAmount: null,
-      priceCurrency: null,
-      payAmount: null,
-      actuallyPaid: donation.actuallyPaid,
-      carriedMinor: isOnlyPayment ? donation.creditedMinor : null,
+      status: known !== undefined && !isForwardTransition(known.status, donation.status) ? known.status : donation.status,
+      payCurrency: known?.payCurrency ?? donation.payCurrency,
+      ...kept,
+      carriedMinor: kept.carriedMinor ?? (isOnlyPayment ? donation.creditedMinor : null),
       createdAt: known?.createdAt ?? donation.updatedAt,
       updatedAt: donation.updatedAt,
     });
@@ -388,7 +390,7 @@ export function createDonationRepository(database: Database, now: () => Date = (
  * A payment whose coin changed received the wrong asset. Its amount may be
  * measured against a price in the first coin, making a small sum look large.
  */
-function coinChanged(known: Payment, update: PaymentUpdate): boolean {
+function coinChanged(known: Payment, update: Pick<PaymentUpdate, 'payCurrency'>): boolean {
   return (
     known.payCurrency !== null &&
     update.payCurrency !== null &&
@@ -396,10 +398,12 @@ function coinChanged(known: Payment, update: PaymentUpdate): boolean {
   );
 }
 
+const unknownAmounts: PaymentAmounts = { priceAmount: null, priceCurrency: null, payAmount: null, actuallyPaid: null };
+
 /** A report with no usable amount, or 0, does not undo what this payment already showed. */
 function amountsToKeep(
   known: Payment | undefined,
-  update: PaymentUpdate,
+  update: PaymentAmounts,
   currency: string,
 ): PaymentAmounts & Pick<Payment, 'carriedMinor'> {
   const reported = paymentValue({ ...update, carriedMinor: null }, currency);

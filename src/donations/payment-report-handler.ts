@@ -83,12 +83,12 @@ export function createPaymentReportHandler(dependencies: {
         log.info(logContext, 'Ignoring outdated payment report');
         break;
       case 'coin-changed':
-        log.warn(logContext, 'Ignoring payment report for a payment that changed coin; handle it by hand');
+        log.warn(logContext, 'Ignoring payment report for a payment that changed coin; it cannot be credited here, see the README');
         break;
       case 'repeat-deposit':
         // NOWPayments advises against acting on one automatically (their API docs,
         // "Repeated Deposits and Wrong-Asset Deposits").
-        log.warn(logContext, 'Recorded a repeat deposit without crediting it; handle it by hand');
+        log.warn(logContext, 'Recorded a repeat deposit; it cannot be credited here, see the README');
         break;
       case 'applied':
         log.info(logContext, 'Payment status updated');

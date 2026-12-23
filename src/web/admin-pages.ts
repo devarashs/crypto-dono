@@ -165,7 +165,11 @@ function renderDonationItem(donation: Donation, payments: readonly Payment[]): S
       · ${alertState}${!donation.showOnLeaderboard && html` · Hidden from leaderboard`}${donation.sound !== null &&
       html` · Sound: ${donation.sound.name}`}
     </p>
-    ${(payments.length > 1 || payments.some((payment) => payment.parentPaymentId !== null)) && payments.map(renderPayment)}
+    ${(payments.length > 1 || payments.some(isRepeatDeposit)) && payments.map(renderPayment)}
+    ${payments.some(isRepeatDeposit) &&
+    html`<p class="donation-item__meta">A repeat deposit is money sent again to an earlier payment's address, and it is yours.
+      This service cannot credit it, so it stays off the boards. To thank the donor on stream, send an alert from the
+      test-alert page.</p>`}
     ${donation.alertTriggeredAt !== null &&
     donation.creditedMinor !== null &&
     donation.creditedMinor > 0 &&
@@ -181,11 +185,15 @@ function renderDonationItem(donation: Donation, payments: readonly Payment[]): S
   </li>`;
 }
 
+function isRepeatDeposit(payment: Payment): boolean {
+  return payment.parentPaymentId !== null;
+}
+
 /** Shown when there are several, so the streamer can match them with NOWPayments' history. */
 function renderPayment(payment: Payment): SafeHtml {
   const coin = payment.payCurrency?.toUpperCase() ?? '';
   return html`<p class="donation-item__meta">
-      ${payment.parentPaymentId === null ? 'Payment' : 'Repeat deposit, not credited: payment'}
+      ${isRepeatDeposit(payment) ? 'Repeat deposit, not credited: payment' : 'Payment'}
       ${payment.paymentId} · ${statusLabels[payment.status]}${payment.actuallyPaid !== null &&
       html` · ${payment.actuallyPaid} ${coin} received`}
     </p>`;

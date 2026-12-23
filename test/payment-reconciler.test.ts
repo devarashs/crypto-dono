@@ -106,6 +106,33 @@ describe('payment reconciliation', () => {
     expect(alerts).toMatchObject([{ amount: '$2.50' }]);
   });
 
+  it.each<[DonationStatus, number, string]>([['finished', 1, '$5.00'], ['partially_paid', 0.5, '$2.50']])(
+    'keeps a %s callback that arrives while NOWPayments is still answering "expired"',
+    async (status, paid, amount) => {
+      const id = create();
+      await callback(payment(id, '1', 'waiting', 0));
+      let answer = (_report: ReturnType<typeof parsePaymentReport>) => {};
+      getPayment.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+      await pass(6 * minute);
+      await callback(payment(id, '1', status, paid));
+      answer(parsePaymentReport(payment(id, '1', 'expired', 0)));
+      await pass(minute);
+      expect(alerts).toMatchObject([{ amount }]);
+      expect(store.donations.findByPublicId(id)).toMatchObject({ status, creditedMinor: paid * 500 });
+    },
+  );
+
+  it('keeps recovered late money when an "expired" callback is repeated', async () => {
+    const id = create();
+    await callback(payment(id, '1', 'expired', 0));
+    remote.set('1', payment(id, '1', 'partially_paid', 0.5));
+    await pass(10 * minute);
+    await callback(payment(id, '1', 'expired', 0));
+    await callback(payment(id, '1', 'failed', 0));
+    expect(alerts).toMatchObject([{ amount: '$2.50' }]);
+    expect(store.donations.findByPublicId(id)).toMatchObject({ status: 'partially_paid', creditedMinor: 250 });
+  });
+
   it('asks less and less often, and stops after 14 days', async () => {
     const id = create();
     await callback(payment(id, '1', 'waiting', 0));
