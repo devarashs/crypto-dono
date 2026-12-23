@@ -142,12 +142,12 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
         request.log.info(logContext, 'Ignoring outdated IPN');
         break;
       case 'coin-changed':
-        request.log.warn(logContext, 'Ignoring IPN for a payment that changed coin; handle it by hand');
+        request.log.warn(logContext, 'Ignoring IPN for a payment that changed coin; it cannot be credited here, see the README');
         break;
       case 'repeat-deposit':
         // NOWPayments advises against acting on one automatically (their API docs,
         // "Repeated Deposits and Wrong-Asset Deposits").
-        request.log.warn(logContext, 'Recorded a repeat deposit without crediting it; handle it by hand');
+        request.log.warn(logContext, 'Recorded a repeat deposit; it cannot be credited here, see the README');
         break;
       case 'applied':
         request.log.info(logContext, 'Payment status updated');

@@ -349,6 +349,8 @@ describe('a second payment for the same donation', () => {
     const page = await context.adminPage();
     expect(page).toMatch(/Repeat deposit[^<]*not credited/);
     expect(page).toContain('1.5 LTC received');
+    expect(page).toContain('This service cannot credit it');
+    expect(page).toContain('test-alert page');
   });
 
   it('withdraws the credit of a payment that turns out to be a repeat deposit', async () => {
