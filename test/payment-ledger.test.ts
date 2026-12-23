@@ -49,8 +49,6 @@ describe('payments in any order', () => {
     ['a partial payment that had expired',
       [report('a', 'waiting', '0'), report('a', 'expired', '0'), report('a', 'partially_paid', '1'), report('a', 'failed', '0')],
       'partially_paid', 5_000, 1],
-    ['a refund and a late expiry',
-      [report('a', 'finished', '1'), report('a', 'refunded', '1'), report('a', 'expired', '0')], 'refunded', null, 1],
     ['two failures', [report('a', 'waiting', '0'), report('a', 'failed', '0'), report('b', 'expired', '0'), report('b', 'waiting', '0')], 'failed', null, 0],
   ])('%s end the same, with at most one alert', (_label, updates, status, creditedMinor, alerts) => {
     const donations = createDonationRepository(openDatabase(':memory:'));
@@ -72,6 +70,13 @@ describe('payments in any order', () => {
       expect({ sequence, status: actualStatus, credited: actualCredit }).toEqual({ sequence, status: expectedStatus, credited: creditedMinor });
     }
   });
+});
+
+it.each(['partially_paid', 'finished'] as const)('still takes a refund after %s, and keeps it when a late expiry follows', (paid) => {
+  const donations = createDonationRepository(openDatabase(':memory:'));
+  const publicId = create(donations);
+  for (const status of [paid, 'refunded', 'expired'] as const) donations.applyPaymentUpdate(publicId, report('a', status, '1'), 'confirmed');
+  expect(donations.findByPublicId(publicId)).toMatchObject({ status: 'refunded', creditedMinor: null });
 });
 
 it('refuses a payment that belongs to another donation', () => {
@@ -170,6 +175,46 @@ describe('after going back to an earlier version and forward again', () => {
       alertTriggered: false,
       donation: { creditedMinor: 7_500 },
     });
+  });
+
+  it.each<[string, PaymentUpdate, number]>([
+    ['beside another payment', report('b', 'finished', '0.5'), 7_500],
+    ['beside a repeat deposit', report('b', 'finished', '2', { parentPaymentId: 'a' }), 5_000],
+  ])('keeps the amounts of a known payment %s', (_label, other, credited) => {
+    const database = openDatabase(':memory:');
+    const donations = createDonationRepository(database);
+    const publicId = create(donations);
+    donations.applyPaymentUpdate(publicId, report('a', 'confirmed', '1'), 'confirmed');
+    donations.applyPaymentUpdate(publicId, other, 'confirmed');
+    expect(donations.findByPublicId(publicId)?.creditedMinor).toBe(credited);
+    earlierVersionWrites(database, publicId, 'a', 'finished', '1', 5_000);
+    donations.applyPaymentUpdate(publicId, report('c', 'waiting', '0'), 'confirmed');
+    expect(donations.findByPublicId(publicId)).toMatchObject({ status: 'finished', creditedMinor: credited });
+  });
+
+  it('counts the credit of an unknown payment beside a repeat deposit', () => {
+    const database = openDatabase(':memory:');
+    const donations = createDonationRepository(database);
+    const publicId = create(donations);
+    donations.applyPaymentUpdate(publicId, report('d', 'finished', '2', { parentPaymentId: 'a' }), 'confirmed');
+    earlierVersionWrites(database, publicId, 'a', 'finished', '1', 5_000);
+    donations.applyPaymentUpdate(publicId, report('c', 'waiting', '0'), 'confirmed');
+    expect(donations.findByPublicId(publicId)?.creditedMinor).toBe(5_000);
+  });
+
+  it.each([
+    ['reported nothing received', 'finished', 'ltc', '0'],
+    ['let a late expiry overwrite it', 'expired', 'ltc', '0'],
+    ['took over an amount in another coin', 'finished', 'usdttrc20', '2'],
+  ])('keeps what a payment showed when the earlier version %s', (_label, status, coin, paid) => {
+    const database = openDatabase(':memory:');
+    const donations = createDonationRepository(database);
+    const publicId = create(donations);
+    donations.applyPaymentUpdate(publicId, report('a', 'finished', '1'), 'confirmed');
+    earlierVersionWrites(database, publicId, 'a', status, paid, 5_000);
+    database.prepare('UPDATE donations SET pay_currency = ? WHERE public_id = ?').run(coin, publicId);
+    donations.applyPaymentUpdate(publicId, report('c', 'waiting', '0'), 'confirmed');
+    expect(donations.findByPublicId(publicId)).toMatchObject({ status: 'finished', creditedMinor: 5_000 });
   });
 
   it('brings back a first payment that the earlier version overwrote, without doubling its credit', () => {
