@@ -106,7 +106,57 @@ describe('overlay alert queue', () => {
     });
   });
 
+  it('goes on with the next alert when one cannot be shown', async () => {
+    overlay = await openOverlay(browser);
+    const next = overlay.paidDonation('Bob');
+    overlay.publish('broken', 'Ann', { headline: 5 as never });
+    overlay.publish(next, 'Bob');
+    await overlay.waitUntilShown('Bob');
+    await overlay.waitUntilIdle();
+    expect(overlay.isAcknowledged(next)).toBe(true);
+  });
+
   describe('reconnect', () => {
+    it('shows subs and other events that were missed, among the donations, once', async () => {
+      overlay = await openOverlay(browser);
+      await overlay.stopServer();
+      const event = (kind: 'sub' | 'follow', actorName: string) =>
+        overlay!.eventLog.record({ platform: 'twitch', kind, actorName }, `twitch-${actorName}`, true);
+      event('sub', 'Subby');
+      await overlay.page.waitForTimeout(5);
+      overlay.paidDonation('Donor');
+      await overlay.page.waitForTimeout(5);
+      event('follow', 'Follower');
+      await overlay.startServerAgain();
+      await expect
+        .poll(async () => (await overlay!.actions()).filter((action) => action.type === 'shown').map((action) => action.text), { timeout: 30_000 })
+        .toEqual([expect.stringContaining('Subby'), expect.stringContaining('Donor'), expect.stringContaining('Follower')]);
+      await expect.poll(() => overlay!.eventLog.listPendingAlerts('1970-01-01T00:00:00.000Z'), { timeout: 15_000 }).toEqual([]);
+
+      await overlay.stopServer();
+      await overlay.startServerAgain();
+      await overlay.waitUntilConnected();
+      await overlay.waitUntilIdle();
+      expect(await overlay.shown()).toHaveLength(3);
+    });
+
+    it('acknowledges again, without showing again, when the server missed it the first time', async () => {
+      overlay = await openOverlay(browser);
+      await overlay.page.route('**/shown', (route) => route.abort());
+      const id = overlay.paidDonation('Ann');
+      overlay.publish(id, 'Ann');
+      await overlay.waitUntilShown('Ann');
+      await overlay.waitUntilIdle();
+      expect(overlay.isAcknowledged(id)).toBe(false);
+
+      await overlay.page.unroute('**/shown');
+      await overlay.stopServer();
+      await overlay.startServerAgain();
+      await expect.poll(() => overlay!.isAcknowledged(id), { timeout: 15_000 }).toBe(true);
+      await overlay.waitUntilIdle();
+      expect(await overlay.shown()).toEqual(['Ann']);
+    });
+
     it('does not show an alert twice when the connection drops while it is on screen', async () => {
       overlay = await openOverlay(browser, { durationMs: 6000 });
       const id = overlay.paidDonation('Ann');

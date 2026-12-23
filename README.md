@@ -109,6 +109,14 @@ OBS is not loading the overlay URL.
 **Keep the overlay URL private.** It contains the token, and anyone with it can
 watch your alert feed or send test alerts. Do not show it on stream.
 
+### Alerts while OBS is closed
+
+Alerts that arrive while no overlay is connected, because OBS is closed or
+restarting, wait and show once when it is back, in the order they came. Donations
+wait up to a day. Follows, subs, bits, Kicks and raids wait up to an hour, so a night
+of follows does not flood the start of your next stream. Change this with
+`DONATION_REPLAY_MINUTES` and `EVENT_REPLAY_MINUTES`.
+
 ## Customising alerts
 
 Put your own files in the `custom/` folder and name them in `.env`:

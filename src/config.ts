@@ -128,6 +128,13 @@ const environmentSchema = z.object({
   // Empty: no image. Otherwise a file name in CUSTOM_ASSETS_DIR.
   ALERT_IMAGE: z.preprocess(emptyAsUnset, z.string().trim().optional()),
 
+  // How old an alert that no overlay has shown may be and still show once one
+  // connects. 0 turns that off. Donations keep longest: someone paid to be seen.
+  // Events are about the moment, and a night of follows must not flood the start
+  // of the next stream; an hour covers restarting OBS or the computer.
+  DONATION_REPLAY_MINUTES: z.preprocess(emptyAsUnset, z.coerce.number().int().min(0).max(10_080).default(1440)),
+  EVENT_REPLAY_MINUTES: z.preprocess(emptyAsUnset, z.coerce.number().int().min(0).max(1440).default(60)),
+
   // Platform event alerts (follows, subs, ...). Which kinds alert at all:
   EVENT_ALERTS: z.preprocess(emptyAsUnset, z.string().default(switchableEventKinds.join(','))),
   EVENT_DURATION_SECONDS: z.preprocess(emptyAsUnset, z.coerce.number().int().min(2).max(60).default(6)),
@@ -261,6 +268,8 @@ export type Config = {
     /** File name in `assetsDirectory`, or `null` for no image. */
     readonly imageFileName: string | null;
   };
+  /** How old an alert may be and still show when an overlay connects; 0 for never. */
+  readonly replay: { readonly donationsMs: number; readonly eventsMs: number };
   /** Links in the socials strip, in display order; empty for no strip. */
   readonly socialLinks: readonly SocialLink[];
   /** Twitch app credentials, or `null` when Twitch is not configured. */
@@ -475,6 +484,10 @@ export function loadConfig(
       assetsDirectory,
       sound,
       imageFileName: variables.ALERT_IMAGE ?? null,
+    },
+    replay: {
+      donationsMs: variables.DONATION_REPLAY_MINUTES * 60_000,
+      eventsMs: variables.EVENT_REPLAY_MINUTES * 60_000,
     },
     socialLinks,
     twitch:

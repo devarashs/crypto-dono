@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { createAlertPresenter, donationToAlertSource, type PresentedAlert } from './alerts/alert-presenter.ts';
 import { createBannedWordFilter } from './alerts/banned-words.ts';
 import { createEventPresenter } from './events/event-presenter.ts';
+import { createPendingAlerts } from './alerts/pending-alerts.ts';
 import type { StreamEvent } from './events/stream-event.ts';
 import type { Config } from './config.ts';
 import type { DonationRepository } from './donations/donation-repository.ts';
@@ -170,12 +171,12 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
   const chat = dependencies.chat ?? createChatBuffer(dashboardHub);
 
   function publishEvent(event: StreamEvent, alertId = `event-${randomUUID()}`): boolean {
+    const alert = presentEvent(event, alertId);
     // Every real event reaches the dashboard, even a kind whose alert is off.
     if (event.platform !== 'test' && dependencies.eventLog !== undefined) {
-      const stored = dependencies.eventLog.record(event, alertId);
+      const stored = dependencies.eventLog.record(event, alertId, alert !== null);
       dashboardHub.publish({ type: 'activity', item: activityFromEvent(stored, config.events.templates) });
     }
-    const alert = presentEvent(event, alertId);
     if (alert === null) return false;
     dependencies.alertHub.publish(alert);
     return true;
@@ -236,6 +237,13 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
       },
       config,
       donations: dependencies.donations,
+      pendingAlerts: createPendingAlerts({
+        donations: dependencies.donations,
+        ...(dependencies.eventLog !== undefined && { eventLog: dependencies.eventLog }),
+        presentAlert,
+        presentEvent,
+        replay: config.replay,
+      }),
       alertHub: dependencies.alertHub,
       leaderboard: dependencies.leaderboard,
       presentAlert,
