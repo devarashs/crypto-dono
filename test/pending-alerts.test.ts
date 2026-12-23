@@ -12,6 +12,7 @@ import { loadConfig } from '../src/config.ts';
 import { createEventPresenter } from '../src/events/event-presenter.ts';
 import type { TwitchApi } from '../src/twitch/twitch-api.ts';
 import { createInMemoryStore } from './support/in-memory-store.ts';
+import { paidDonation } from './support/paid-donation.ts';
 
 const token = 'overlay-token-for-tests-0123456789';
 const eventSubSecret = 'eventsub-secret-for-tests-0123456789';
@@ -29,16 +30,6 @@ function configWith(environment: Record<string, string> = {}) {
     TWITCH_CLIENT_SECRET: 'csecret',
     ...environment,
   });
-}
-
-function paidDonation(store: Store, donorName: string): string {
-  const { publicId } = store.donations.create({ donorName, message: '', amountMinor: 500, currency: 'usd' });
-  store.donations.applyPaymentUpdate(
-    publicId,
-    { status: 'finished', paymentId: `p-${donorName}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
-    'confirmed',
-  );
-  return publicId;
 }
 
 describe('alerts that arrive with no overlay connected', () => {
@@ -130,7 +121,7 @@ describe('alerts that arrive with no overlay connected', () => {
     const app = await start();
     await deliverSub(app, 'First');
     await new Promise((resolve) => setTimeout(resolve, 5));
-    const donation = paidDonation(store, 'Second');
+    const donation = await paidDonation(store, 'Second');
     await new Promise((resolve) => setTimeout(resolve, 5));
     await deliverSub(app, 'Third');
 
@@ -175,10 +166,10 @@ describe('how long alerts wait', () => {
   const arrival = new Date('2026-12-01T20:00:00.000Z');
   const minutesLater = (minutes: number) => new Date(arrival.getTime() + minutes * 60_000);
 
-  function pendingAfter(minutes: number, environment: Record<string, string> = {}): string[] {
+  async function pendingAfter(minutes: number, environment: Record<string, string> = {}): Promise<string[]> {
     const config = configWith(environment);
     const store = createInMemoryStore(() => arrival);
-    paidDonation(store, 'Donor');
+    await paidDonation(store, 'Donor');
     store.eventLog.record({ platform: 'twitch', kind: 'follow', actorName: 'Follower' }, 'twitch-1', true);
     return createPendingAlerts({
       donations: store.donations,
@@ -199,7 +190,7 @@ describe('how long alerts wait', () => {
     [61, { EVENT_REPLAY_MINUTES: '120', DONATION_REPLAY_MINUTES: '30' }, ['follow']],
     [0, { EVENT_REPLAY_MINUTES: '0' }, ['donation']],
     [0, { DONATION_REPLAY_MINUTES: '0' }, ['follow']],
-  ])('after %i minutes with %o', (minutes, environment, expected) => {
-    expect(pendingAfter(minutes, environment)).toEqual(expected);
+  ])('after %i minutes with %o', async (minutes, environment, expected) => {
+    expect(await pendingAfter(minutes, environment)).toEqual(expected);
   });
 });

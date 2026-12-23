@@ -109,7 +109,7 @@ describe('overlay alert queue', () => {
 
   it('goes on with the next alert when one cannot be shown', async () => {
     overlay = await openOverlay(browser);
-    const next = overlay.paidDonation('Bob');
+    const next = await overlay.paidDonation('Bob');
     overlay.publish('broken', 'Ann', { headline: 5 as never });
     overlay.publish(next, 'Bob');
     await overlay.waitUntilShown('Bob');
@@ -125,7 +125,7 @@ describe('overlay alert queue', () => {
         overlay!.eventLog.record({ platform: 'twitch', kind, actorName }, `twitch-${actorName}`, true);
       event('sub', 'Subby');
       await overlay.page.waitForTimeout(5);
-      overlay.paidDonation('Donor');
+      await overlay.paidDonation('Donor');
       await overlay.page.waitForTimeout(5);
       event('follow', 'Follower');
       await overlay.startServerAgain();
@@ -144,7 +144,7 @@ describe('overlay alert queue', () => {
     it('acknowledges again, without showing again, when the server missed it the first time', async () => {
       overlay = await openOverlay(browser);
       await overlay.page.route('**/shown', (route) => route.abort());
-      const id = overlay.paidDonation('Ann');
+      const id = await overlay.paidDonation('Ann');
       overlay.publish(id, 'Ann');
       await overlay.waitUntilShown('Ann');
       await overlay.waitUntilIdle();
