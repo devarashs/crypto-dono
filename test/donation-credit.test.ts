@@ -79,10 +79,21 @@ function start(environment: Record<string, string> = {}, donation: Partial<NewDo
     expect(response.statusCode).toBe(200);
   }
 
+  async function adminPage(): Promise<string> {
+    const login = await server.inject({
+      method: 'POST',
+      url: '/admin/login',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({ password: adminPassword }).toString(),
+    });
+    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+    return (await server.inject({ method: 'GET', url: '/admin', headers: { cookie } })).body;
+  }
+
   return {
-    server,
     alerts,
     ipn,
+    adminPage,
     donation: () => store.donations.findByPublicId(publicId)!,
     pending: () => store.donations.listPendingAlerts('2000-01-01'),
     /** The donation's amount on each public list; empty when it is not listed. */
@@ -149,16 +160,9 @@ describe('an underpaid donation', () => {
   it('shows both amounts to the streamer', async () => {
     const context = start();
     await context.ipn('partially_paid', 0.02);
-    const login = await context.server.inject({
-      method: 'POST',
-      url: '/admin/login',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      payload: new URLSearchParams({ password: adminPassword }).toString(),
-    });
-    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
-    const page = await context.server.inject({ method: 'GET', url: '/admin', headers: { cookie } });
-    expect(page.body).toContain('<span class="amount">$1.00</span>');
-    expect(page.body).toContain('Asked for $100.00');
+    const page = await context.adminPage();
+    expect(page).toContain('<span class="amount">$1.00</span>');
+    expect(page).toContain('Asked for $100.00');
   });
 });
 
@@ -248,14 +252,64 @@ describe('a second payment for the same donation', () => {
     expect(context.donation()).toMatchObject({ status: 'finished', nowpaymentsPaymentId: '1' });
   });
 
-  it.each([
-    ['ended partially paid', 'expired', 0, 'partially_paid', notListed],
-    ['finished', 'expired', 0, 'finished', listedAt(5_000)],
-  ])('after an expired one, counts as the README says when it %s', async (_label, first, firstPaid, second, expected) => {
+  for (const first of ['expired', 'failed']) {
+    it.each(['confirmed', 'sending', 'partially_paid', 'finished'])(`counts at once when the first ${first} and it is %s`, async (second) => {
+      const context = start();
+      await context.ipn(first, 0);
+      await context.ipn(second, 1, { payment_id: 2, pay_currency: 'trx' });
+      expect(context.alerts).toMatchObject([{ amount: '$50.00' }]);
+      expect(context.boards()).toEqual(listedAt(5_000));
+    });
+  }
+
+  it.each(['refunded', 'failed', 'expired'])('does not hide the first when it is %s', async (status) => {
     const context = start();
-    await context.ipn(first, firstPaid);
-    await context.ipn(second, 1, { payment_id: 2 });
-    expect(context.boards()).toEqual(expected);
+    await context.ipn('finished', 1);
+    await context.ipn('confirmed', 1, { payment_id: 2 });
+    expect(context.boards()).toEqual(listedAt(10_000));
+    await context.ipn(status, 1, { payment_id: 2 });
+    expect(context.boards()).toEqual(listedAt(5_000));
+    expect(context.donation().status).toBe('finished');
+  });
+
+  it('is added to the first, up to the amount asked for, with one alert', async () => {
+    const context = start();
+    await context.ipn('partially_paid', 0.5);
+    await context.ipn('partially_paid', 25, { payment_id: 2, pay_currency: 'trx', pay_amount: 100 });
+    expect(context.boards()).toEqual(listedAt(5_000));
+    await context.ipn('finished', 2, { payment_id: 3 });
+    expect(context.boards()).toEqual(listedAt(10_000));
+    expect(context.alerts.map((alert) => alert.amount)).toEqual(['$25.00']);
+  });
+
+  it('is not added before it has got as far as alerts need', async () => {
+    const context = start();
+    await context.ipn('finished', 1);
+    await context.ipn('confirming', 1, { payment_id: 2 });
+    expect(context.boards()).toEqual(listedAt(5_000));
+  });
+
+  it('adds exact values, so two halves of an odd amount count in full without a tolerance', async () => {
+    const context = start({ UNDERPAYMENT_TOLERANCE_PERCENT: '0' }, { amountMinor: 101 });
+    const half = { price_amount: 1.01, pay_amount: 2 };
+    await context.ipn('finished', 1, half);
+    await context.ipn('finished', 1, { ...half, payment_id: 2 });
+    expect(context.boards()).toEqual(listedAt(101));
+  });
+
+  it('follows its own order: an old callback for one does not depend on the other', async () => {
+    const context = start();
+    await context.ipn('finished', 1);
+    await context.ipn('sending', 0.5, { payment_id: 2 });
+    await context.ipn('confirming', 0.1, { payment_id: 2 });
+    expect(context.boards()).toEqual(listedAt(7_500));
+  });
+
+  it('counts money that reaches an expired payment late', async () => {
+    const context = start();
+    await context.ipn('expired', 0);
+    await context.ipn('partially_paid', 1);
+    expect(context.boards()).toEqual(listedAt(5_000));
   });
 
   it.each([0, '0', 1, '1'])('is not mistaken for a repeat deposit with parent id %j on payment 1', async (parentId) => {
@@ -270,6 +324,7 @@ describe('a second payment for the same donation', () => {
     await context.ipn('finished', 2, { payment_id: 2, parent_payment_id: 1 });
     expect(context.alerts).toEqual([]);
     expect(context.donation()).toMatchObject({ status: 'created', creditedMinor: null });
+    expect(await context.adminPage()).toMatch(/Repeat deposit[^<]*not credited/);
   });
 
   it.each([
@@ -282,6 +337,29 @@ describe('a second payment for the same donation', () => {
     await context.ipn('finished', paid, { payment_id: 2, parent_payment_id: 1, ...overrides });
     expect(context.boards()).toEqual(listedAt(100));
     expect(context.donation()).toMatchObject({ status: 'partially_paid', nowpaymentsPaymentId: '1' });
+    expect(await context.adminPage()).toMatch(/Repeat deposit[^<]*not credited/);
+  });
+
+  it('shows a repeat deposit without an order id under the donation it belongs to', async () => {
+    const context = start();
+    await context.ipn('waiting', 0);
+    await context.ipn('finished', 1.5, { payment_id: 2, parent_payment_id: 1, order_id: null });
+    expect(context.alerts).toEqual([]);
+    // Listed among the paid ones although nothing is credited: money arrived.
+    const page = await context.adminPage();
+    expect(page).toMatch(/Repeat deposit[^<]*not credited/);
+    expect(page).toContain('1.5 LTC received');
+    expect(page).toContain('This service cannot credit it');
+    expect(page).toContain('test-alert page');
+  });
+
+  it('withdraws the credit of a payment that turns out to be a repeat deposit', async () => {
+    const context = start();
+    await context.ipn('partially_paid', 0.02);
+    await context.ipn('confirmed', 2, { payment_id: 2 });
+    await context.ipn('finished', 2, { payment_id: 2, parent_payment_id: 1 });
+    await context.ipn('finished', 2, { payment_id: 2 });
+    expect(context.boards()).toEqual(listedAt(100));
   });
 
   it('credits nothing when the same payment changes coin', async () => {

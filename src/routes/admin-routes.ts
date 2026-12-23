@@ -252,6 +252,7 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
         limit: donationsPerPage,
         ...(Number.isSafeInteger(beforeId) && beforeId > 0 && { beforeId }),
       });
+      const payments = new Map(page.donations.map(({ id }) => [id, donations.listPayments(id)]));
       const overlayPath = `/overlay/${config.overlayToken}`;
       const notice = request.query.notice === undefined ? undefined : notices[request.query.notice];
       return sendHtml(
@@ -259,6 +260,7 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
         200,
         renderAdminDashboard({
           donations: page.donations,
+          payments,
           nextBeforeId: page.nextBeforeId,
           showUnpaid,
           overlayUrl: `${config.publicBaseUrl}${overlayPath}`,

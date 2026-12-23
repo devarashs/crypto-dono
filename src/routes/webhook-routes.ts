@@ -17,7 +17,6 @@ import {
 } from '../donations/donation-repository.ts';
 import { reachesAlertThreshold } from '../donations/payment-status.ts';
 import { verifyIpnSignature } from '../nowpayments/ipn-signature.ts';
-import { receivedAmount } from '../nowpayments/received-amount.ts';
 import { nowPaymentsWebhookPath } from './donation-routes.ts';
 import { shortDonationId } from '../web/request-log.ts';
 
@@ -105,35 +104,26 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
       return reply.code(200).send({ ok: true });
     }
     // 0, or the payment's own id, is another way of saying it has no parent.
-    if (![null, '0', payload.payment_id].includes(payload.parent_payment_id)) {
-      // A repeat or wrong-asset deposit, sent to the address of an earlier payment.
-      // It is valued at the rate of the day and can be "finished" at any size, so
-      // it says nothing about the price asked. NOWPayments advises against acting
-      // on one automatically (their API docs, "Repeated Deposits and Wrong-Asset
-      // Deposits"). Logged for the streamer to handle.
-      request.log.warn(logContext, 'Not crediting a repeat deposit; handle it by hand');
-      return reply.code(200).send({ ok: true });
-    }
-    if (payload.order_id === null || payload.order_id === undefined || payload.order_id === '') {
+    const parentPaymentId = [null, '0', payload.payment_id].includes(payload.parent_payment_id) ? null : payload.parent_payment_id;
+    const orderId = payload.order_id || null;
+    if (orderId === null && parentPaymentId === null) {
       // Payments created outside this service, e.g. from the NOWPayments dashboard.
       request.log.info(logContext, 'Ignoring IPN without an order id');
       return reply.code(200).send({ ok: true });
     }
 
     const result = donations.applyPaymentUpdate(
-      payload.order_id,
+      orderId,
       {
         status: payload.payment_status,
         paymentId: payload.payment_id,
         invoiceId: payload.invoice_id,
         payCurrency: payload.pay_currency ?? null,
+        parentPaymentId,
+        priceAmount: payload.price_amount,
+        priceCurrency: payload.price_currency ?? null,
+        payAmount: payload.pay_amount,
         actuallyPaid: payload.actually_paid,
-        received: receivedAmount({
-          priceAmount: payload.price_amount,
-          priceCurrency: payload.price_currency ?? null,
-          payAmount: payload.pay_amount,
-          actuallyPaid: payload.actually_paid,
-        }),
       },
       config.alertOnStatus,
       config.underpaymentTolerancePercent,
@@ -146,17 +136,19 @@ export function registerWebhookRoutes(app: FastifyInstance, dependencies: Webhoo
       case 'invoice-mismatch':
         request.log.warn(
           { ...logContext, expectedInvoiceId: result.donation.nowpaymentsInvoiceId },
-          'Ignoring IPN whose invoice does not match the donation',
+          'Ignoring IPN whose invoice or payment belongs to another donation',
         );
         break;
       case 'stale':
-        request.log.info({ ...logContext, currentStatus: result.donation.status }, 'Ignoring outdated IPN');
+        request.log.info(logContext, 'Ignoring outdated IPN');
         break;
-      case 'other-payment':
-        request.log.warn(
-          { ...logContext, recordedPaymentId: result.donation.nowpaymentsPaymentId },
-          'Ignoring IPN for a second payment that cannot replace the recorded one',
-        );
+      case 'coin-changed':
+        request.log.warn(logContext, 'Ignoring IPN for a payment that changed coin; it cannot be credited here, see the README');
+        break;
+      case 'repeat-deposit':
+        // NOWPayments advises against acting on one automatically (their API docs,
+        // "Repeated Deposits and Wrong-Asset Deposits").
+        request.log.warn(logContext, 'Recorded a repeat deposit; it cannot be credited here, see the README');
         break;
       case 'applied':
         request.log.info(logContext, 'Payment status updated');

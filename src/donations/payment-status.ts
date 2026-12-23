@@ -32,8 +32,16 @@ const progressRank: Readonly<Record<DonationStatus, number>> = {
   refunded: 7,
 };
 
-/** True if moving from `current` to `next` is not a step backwards. */
+/** Positive when `first` is further along than `second`, for sorting. */
+export function compareProgress(first: DonationStatus, second: DonationStatus): number {
+  return progressRank[first] - progressRank[second];
+}
+
+/** True if one payment moving from `current` to `next` is not a step backwards. */
 export function isForwardTransition(current: DonationStatus, next: DonationStatus): boolean {
+  // Money can still reach the address of a payment that expired (NOWPayments' API
+  // docs, "Instant Payments Notifications"), so its arrival wins in either order.
+  if ((current === 'expired' || current === 'failed') && next === 'partially_paid') return true;
   // Money that has arrived is only undone by a refund, not by a late "expired".
   if ((next === 'expired' || next === 'failed') && (current === 'partially_paid' || current === 'finished')) return false;
   return progressRank[next] >= progressRank[current];

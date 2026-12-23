@@ -3,6 +3,7 @@
  * Server-rendered forms with no client JavaScript, like the public pages.
  */
 import type { Donation } from '../donations/donation-repository.ts';
+import type { Payment } from '../donations/payment-ledger.ts';
 import { reachesAlertThreshold } from '../donations/payment-status.ts';
 import { formatMoneyForDisplay } from '../money.ts';
 import { html, type SafeHtml } from './html.ts';
@@ -30,6 +31,8 @@ export function renderLoginPage(model: { error?: string } = {}): SafeHtml {
 
 export type AdminDashboardModel = {
   readonly donations: readonly Donation[];
+  /** By donation id. */
+  readonly payments: ReadonlyMap<number, readonly Payment[]>;
   /** Cursor for the next page, or `null` on the last page. */
   readonly nextBeforeId: number | null;
   readonly showUnpaid: boolean;
@@ -169,7 +172,7 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
       </nav>
       ${model.donations.length === 0
         ? html`<p class="empty-state">${model.showUnpaid ? 'No donations yet.' : 'No paid donations yet. Unpaid checkouts are under "All".'}</p>`
-        : html`<ul class="donation-list">${model.donations.map(renderDonationItem)}</ul>`}
+        : html`<ul class="donation-list">${model.donations.map((donation) => renderDonationItem(donation, model.payments.get(donation.id) ?? []))}</ul>`}
       ${model.nextBeforeId !== null &&
       html`<p class="pagination"><a class="link" href="/admin?before=${model.nextBeforeId}${filterQuery}">Older donations</a></p>`}
     `),
@@ -177,7 +180,7 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
   );
 }
 
-function renderDonationItem(donation: Donation): SafeHtml {
+function renderDonationItem(donation: Donation, payments: readonly Payment[]): SafeHtml {
   const alertState =
     donation.alertTriggeredAt === null ? 'No alert' : donation.alertShownAt === null ? 'Alert pending' : 'Alert shown';
   return html`<li class="donation-item">
@@ -192,6 +195,11 @@ function renderDonationItem(donation: Donation): SafeHtml {
       · ${alertState}${!donation.showOnLeaderboard && html` · Hidden from leaderboard`}${donation.sound !== null &&
       html` · Sound: ${donation.sound.name}`}
     </p>
+    ${(payments.length > 1 || payments.some(isRepeatDeposit)) && payments.map(renderPayment)}
+    ${payments.some(isRepeatDeposit) &&
+    html`<p class="donation-item__meta">A repeat deposit is money sent again to an earlier payment's address, and it is yours.
+      This service cannot credit it, so it stays off the boards. To thank the donor on stream, send an alert from the
+      test-alert page.</p>`}
     ${donation.alertTriggeredAt !== null &&
     donation.creditedMinor !== null &&
     donation.creditedMinor > 0 &&
@@ -205,6 +213,20 @@ function renderDonationItem(donation: Donation): SafeHtml {
       </form>`}
     </div>`}
   </li>`;
+}
+
+function isRepeatDeposit(payment: Payment): boolean {
+  return payment.parentPaymentId !== null;
+}
+
+/** Shown when there are several, so the streamer can match them with NOWPayments' history. */
+function renderPayment(payment: Payment): SafeHtml {
+  const coin = payment.payCurrency?.toUpperCase() ?? '';
+  return html`<p class="donation-item__meta">
+      ${isRepeatDeposit(payment) ? 'Repeat deposit, not credited: payment' : 'Payment'}
+      ${payment.paymentId} · ${statusLabels[payment.status]}${payment.actuallyPaid !== null &&
+      html` · ${payment.actuallyPaid} ${coin} received`}
+    </p>`;
 }
 
 const statusLabels: Readonly<Record<Donation['status'], string>> = {

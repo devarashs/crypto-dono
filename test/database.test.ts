@@ -222,7 +222,7 @@ describe('upgrading to credited amounts', () => {
     applyMigrations(database, migrations);
     const update = {
       status: 'partially_paid', paymentId: '1', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1',
-      received: { numerator: 200n, denominator: 1n, currency: 'usd' },
+      ...paidInFull(), priceAmount: '2',
     } as const;
     expect(createDonationRepository(database).applyPaymentUpdate('p1', update, 'confirmed')).toMatchObject({
       outcome: 'applied',
