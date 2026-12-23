@@ -67,6 +67,7 @@ export function createNowPaymentsClient(options: NowPaymentsClientOptions): NowP
   const fetchImplementation = options.fetch ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
 
+  // Redirects are refused in every call: fetch would send the API key along.
   return {
     /**
      * Creates a hosted-checkout invoice. The donor picks the coin on the
@@ -80,6 +81,7 @@ export function createNowPaymentsClient(options: NowPaymentsClientOptions): NowP
     async createInvoice(request) {
       const response = await fetchImplementation(`${options.baseUrl}/invoice`, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'x-api-key': options.apiKey, 'content-type': 'application/json' },
         body: JSON.stringify({
           // Sent as a JSON number, which the API requires. The string came from
@@ -119,6 +121,7 @@ export function createNowPaymentsClient(options: NowPaymentsClientOptions): NowP
     async getPayment(paymentId, signal) {
       const timeout = AbortSignal.timeout(timeoutMs);
       const response = await fetchImplementation(`${options.baseUrl}/payment/${encodeURIComponent(paymentId)}`, {
+        redirect: 'error',
         headers: { 'x-api-key': options.apiKey },
         signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
       });

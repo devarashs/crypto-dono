@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createNowPaymentsClient,
@@ -108,6 +110,30 @@ describe('createInvoice', () => {
     });
     await expect(client.createInvoice(invoiceRequest)).rejects.toMatchObject({ name: 'TimeoutError' });
   });
+});
+
+it.each<[string, (client: ReturnType<typeof createNowPaymentsClient>) => Promise<unknown>]>([
+  ['createInvoice', (client) => client.createInvoice(invoiceRequest)],
+  ['getPayment', (client) => client.getPayment('1')],
+])('%s never follows a redirect, which would send the API key to another host', async (_name, call) => {
+  const keysSeen: unknown[] = [];
+  const other = createServer((request, response) => {
+    keysSeen.push(request.headers['x-api-key']);
+    response.end('{}');
+  });
+  await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+  const api = createServer((_request, response) => {
+    response.writeHead(307, { location: `http://localhost:${(other.address() as AddressInfo).port}/` }).end();
+  });
+  await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve));
+  try {
+    const baseUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+    await expect(call(createNowPaymentsClient({ apiKey: 'secret', baseUrl }))).rejects.toThrow(TypeError);
+    expect(keysSeen).toEqual([]);
+  } finally {
+    api.close();
+    other.close();
+  }
 });
 
 describe('getPayment', () => {
