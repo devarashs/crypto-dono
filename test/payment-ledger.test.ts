@@ -192,6 +192,26 @@ describe('after going back to an earlier version and forward again', () => {
     expect(donations.findByPublicId(publicId)).toMatchObject({ status: 'finished', creditedMinor: credited });
   });
 
+  it.each<[string, DonationStatus, string, number | null, PaymentUpdate | null, number]>([
+    ['nothing', 'waiting', '0', 0, null, 10_000],
+    ['an unknown amount', 'partially_paid', '1', null, null, 10_000],
+    ['part of it', 'partially_paid', '1', 5_000, null, 10_000],
+    ['part of it, beside a repeat deposit', 'partially_paid', '1', 5_000, report('d', 'finished', '2', { parentPaymentId: 'a' }), 10_000],
+    // The new credit could include the other payment's, so only what is certain counts.
+    ['part of it, beside another payment', 'partially_paid', '1', 5_000, report('d', 'finished', '0.5'), 7_500],
+  ])('takes over the credit of a migrated payment that had carried %s', (_label, status, paid, carried, other, credited) => {
+    const database = openDatabase(':memory:');
+    const donations = createDonationRepository(database);
+    const publicId = create(donations);
+    donations.applyPaymentUpdate(publicId, report('a', status, paid), 'confirmed');
+    // As migration 14 leaves a payment: the credit, without the amounts behind it.
+    database.prepare('UPDATE payments SET price_amount = NULL, price_currency = NULL, pay_amount = NULL, carried_minor = ?').run(carried);
+    if (other !== null) donations.applyPaymentUpdate(publicId, other, 'confirmed');
+    earlierVersionWrites(database, publicId, 'a', 'finished', '2', 10_000);
+    donations.applyPaymentUpdate(publicId, report('c', 'expired', '0'), 'confirmed');
+    expect(donations.findByPublicId(publicId)).toMatchObject({ status: 'finished', creditedMinor: credited });
+  });
+
   it('counts the credit of an unknown payment beside a repeat deposit', () => {
     const database = openDatabase(':memory:');
     const donations = createDonationRepository(database);
