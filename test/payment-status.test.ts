@@ -17,6 +17,7 @@ describe('isForwardTransition', () => {
     ['waiting', 'expired'],
     ['confirming', 'failed'],
     ['finished', 'refunded'],
+    ['partially_paid', 'refunded'],
     ['confirming', 'confirming'],
   ])('allows %s → %s', (current, next) => {
     expect(isForwardTransition(current, next)).toBe(true);
@@ -30,6 +31,10 @@ describe('isForwardTransition', () => {
     ['refunded', 'finished'],
     ['expired', 'waiting'],
     ['waiting', 'created'],
+    ['finished', 'expired'],
+    ['finished', 'failed'],
+    ['partially_paid', 'expired'],
+    ['partially_paid', 'failed'],
   ])('refuses the backwards step %s → %s', (current, next) => {
     expect(isForwardTransition(current, next)).toBe(false);
   });

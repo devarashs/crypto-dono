@@ -34,6 +34,8 @@ const progressRank: Readonly<Record<DonationStatus, number>> = {
 
 /** True if moving from `current` to `next` is not a step backwards. */
 export function isForwardTransition(current: DonationStatus, next: DonationStatus): boolean {
+  // Money that has arrived is only undone by a refund, not by a late "expired".
+  if ((next === 'expired' || next === 'failed') && (current === 'partially_paid' || current === 'finished')) return false;
   return progressRank[next] >= progressRank[current];
 }
 
