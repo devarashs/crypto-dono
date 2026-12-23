@@ -102,7 +102,10 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
         <h1 class="panel__heading">Donations</h1>
         <a class="button button--small" href="/admin/live">Open live dashboard</a>
         <form method="post" action="/admin/logout">
-          <button class="button button--ghost" type="submit">Sign out</button>
+          <button class="button button--ghost button--small" type="submit">Sign out</button>
+        </form>
+        <form method="post" action="/admin/logout-everywhere">
+          <button class="button button--ghost button--small" type="submit">Sign out everywhere</button>
         </form>
       </div>
       ${model.notice !== undefined && html`<p class="notice" role="status">${model.notice}</p>`}

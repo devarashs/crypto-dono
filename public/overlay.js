@@ -33,13 +33,19 @@ const gapBetweenAlertsMs = 600;
 const queue = [];
 /** Ids already queued or shown, so a replay after reconnect is not shown twice. */
 const seenIds = new Set();
+/** Ids whose alert has finished, whether or not the server has heard so. */
+const finishedIds = new Set();
 let isPlaying = false;
 /** The alert on screen, with a function that cuts it short. */
 let current = null;
 
 function enqueue(alert) {
   // A deliberate replay from the admin page is shown even if this id was seen.
-  if (seenIds.has(alert.id) && alert.replay !== true) return;
+  if (seenIds.has(alert.id) && alert.replay !== true) {
+    // Sent again although it was shown: the server missed the acknowledgement.
+    if (finishedIds.has(alert.id)) acknowledge(alert.id);
+    return;
+  }
   seenIds.add(alert.id);
   queue.push(alert);
   if (!isPlaying) void playQueue();
@@ -49,7 +55,15 @@ async function playQueue() {
   isPlaying = true;
   while (queue.length > 0) {
     const alert = queue.shift();
-    await showAlert(alert);
+    try {
+      await showAlert(alert);
+    } catch (error) {
+      // One alert that cannot be shown must not hold up the rest.
+      console.error('Could not show an alert', error);
+      current = null;
+      stage.replaceChildren();
+    }
+    finishedIds.add(alert.id);
     acknowledge(alert.id);
     await wait(gapBetweenAlertsMs);
   }
@@ -187,7 +201,8 @@ function renderEventCard(alert) {
 
 function acknowledge(id) {
   const url = new URL(`alerts/${encodeURIComponent(id)}/shown`, eventsUrl);
-  // A failed acknowledgement only means the alert may be replayed later.
+  // If this fails, the server sends the alert again on the next connection, and
+  // enqueue acknowledges it then.
   fetch(url, { method: 'POST' }).catch(() => {});
 }
 

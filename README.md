@@ -109,6 +109,14 @@ OBS is not loading the overlay URL.
 **Keep the overlay URL private.** It contains the token, and anyone with it can
 watch your alert feed or send test alerts. Do not show it on stream.
 
+### Alerts while OBS is closed
+
+Alerts that arrive while no overlay is connected, because OBS is closed or
+restarting, wait and show once when it is back, in the order they came. Donations
+wait up to a day. Follows, subs, bits, Kicks and raids wait up to an hour, so a night
+of follows does not flood the start of your next stream. Change this with
+`DONATION_REPLAY_MINUTES` and `EVENT_REPLAY_MINUTES`.
+
 ## Customising alerts
 
 Put your own files in the `custom/` folder and name them in `.env`:
@@ -180,8 +188,17 @@ donation history with the original messages, your overlay and test-alert links,
 and lets you **replay** an alert or **skip** one. Skipping also removes it from
 an overlay that is showing it right now.
 
-The admin page is disabled when `ADMIN_PASSWORD` is empty. Restarting the service
-signs you out.
+The admin page is disabled when `ADMIN_PASSWORD` is empty.
+
+You stay signed in across restarts and updates, until one of these:
+
+- 14 days pass without a visit to the admin page, or 90 days since you signed in.
+  A live dashboard left open does not count as a visit, and closes at that point.
+- You click **Sign out**, which ends that browser's session only.
+- You click **Sign out everywhere**, which ends every session on every device and
+  closes any open live dashboard.
+- You change `ADMIN_PASSWORD` and apply it with `docker compose up -d` (or restart
+  `npm start`), which also ends every session.
 
 ## Twitch alerts
 
@@ -343,9 +360,13 @@ docker compose cp crypto-dono:/app/data ./backup
 ```bash
 npm ci
 npm test           # unit and integration tests
+npm run test:browser   # the overlay in a real browser, about a minute
 npm run typecheck
 npm run dev        # restarts on file changes
 ```
+
+The browser tests need a browser once: `npx playwright install chromium`, or set
+`BROWSER_CHANNEL` to `chrome` or `msedge` to use one you have.
 
 Node 24 or newer. TypeScript runs directly through Node's type stripping, so
 the sources stick to syntax that can be erased (no enums or namespaces).

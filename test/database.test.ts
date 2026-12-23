@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createEventLog } from '../src/events/event-log.ts';
 import {
   applyMigrations,
   latestSchemaVersion,
@@ -76,7 +77,45 @@ describe('applyMigrations', () => {
   });
 });
 
+describe('migrations that arrive out of order', () => {
+  const create = (version: number) => ({ version, description: `t${version}`, sql: `CREATE TABLE t${version} (x)` });
+  const tables = (database: DatabaseSync) =>
+    (database.prepare("SELECT name FROM sqlite_master WHERE name GLOB 't[0-9]*' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
+
+  it('applies a lower number that is added after a higher one, once', () => {
+    const database = new DatabaseSync(':memory:');
+    applyMigrations(database, [create(1), create(3)]);
+    expect(readSchemaVersion(database)).toBe(3);
+    const all = [create(1), create(2), create(3)];
+    applyMigrations(database, all);
+    applyMigrations(database, all);
+    expect(tables(database)).toEqual(['t1', 't2', 't3']);
+    // Never goes down: earlier versions of this code go by this number.
+    expect(readSchemaVersion(database)).toBe(3);
+  });
+
+  it('takes over a database from before migrations were listed, whatever it ran', () => {
+    const database = new DatabaseSync(':memory:');
+    // As an earlier version left it, having run 1 and 2.
+    database.exec('CREATE TABLE t1 (x); CREATE TABLE t2 (x); PRAGMA user_version = 2');
+    // This version knows 1 and 3; the next one knows them all.
+    applyMigrations(database, [create(1), create(3)]);
+    applyMigrations(database, [create(1), create(2), create(3)]);
+    expect(tables(database)).toEqual(['t1', 't2', 't3']);
+  });
+});
+
 describe('upgrading an existing database', () => {
+  it('does not replay events from before alerts were kept', () => {
+    const database = new DatabaseSync(':memory:');
+    applyMigrations(database, migrations.filter((migration) => migration.version <= 11));
+    database
+      .prepare("INSERT INTO stream_events (alert_id, platform, kind, actor_name, received_at) VALUES ('a', 'twitch', 'sub', 'Ann', ?)")
+      .run(new Date().toISOString());
+    applyMigrations(database, migrations);
+    expect(createEventLog(database).listPendingAlerts('1970-01-01T00:00:00.000Z')).toEqual([]);
+  });
+
   it('adds alert_triggered_at to a version 1 database without touching its rows', () => {
     const database = new DatabaseSync(':memory:');
     applyMigrations(database, migrations.filter((migration) => migration.version === 1));

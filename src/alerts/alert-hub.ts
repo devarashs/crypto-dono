@@ -1,9 +1,9 @@
 /**
- * In-process fan-out of donation alerts to every connected overlay.
+ * In-process fan-out of alerts to every connected overlay.
  *
  * In memory because this is a single-process, single-streamer service. An alert
- * published while no overlay is connected is not lost: the donation row keeps
- * `alert_shown_at` empty and the overlay replays it on its next connection.
+ * published while no overlay is connected is not lost: its donation or event stays
+ * marked as not shown, and pending-alerts.ts sends it on the next connection.
  */
 import type { StreamEventKind, SwitchableEventKind } from '../events/stream-event.ts';
 import type { HeadlinePart } from './headline.ts';

@@ -1,0 +1,51 @@
+# Weekly update pull requests. Merging one to main deploys it (see
+# deploy/README.md), so nothing here merges by itself.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # A few days for a bad release to be noticed; security updates do not wait.
+    cooldown:
+      default-days: 7
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Follows the Node version the service runs on, not the newest one.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  # Base images: the service, the optional Piper service, and Caddy.
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /piper
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # Moving to another Node or Python line is a decision, not a routine update.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
