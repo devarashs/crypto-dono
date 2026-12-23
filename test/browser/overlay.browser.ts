@@ -18,7 +18,8 @@ describe('overlay alert queue', () => {
     it('shows alerts that arrive together one at a time, oldest first, and acknowledges each', async () => {
       overlay = await openOverlay(browser);
       const names = ['Ann', 'Bob', 'Cleo'];
-      const ids = names.map((name) => overlay!.paidDonation(name));
+      const ids: string[] = [];
+      for (const name of names) ids.push(await overlay.paidDonation(name));
       names.forEach((name, index) => overlay!.publish(ids[index]!, name));
 
       await overlay.waitUntilShown(...names);
@@ -32,7 +33,7 @@ describe('overlay alert queue', () => {
 
     it('acknowledges an alert only after it has been on screen', async () => {
       overlay = await openOverlay(browser, { durationMs: 1500 });
-      const id = overlay.paidDonation('Ann');
+      const id = await overlay.paidDonation('Ann');
       overlay.publish(id, 'Ann');
       await overlay.waitUntilShown('Ann');
       expect(overlay.isAcknowledged(id)).toBe(false);
@@ -82,7 +83,7 @@ describe('overlay alert queue', () => {
   describe('speech', () => {
     it('keeps the card up until the voice has finished', async () => {
       overlay = await openOverlay(browser, { synthesize: async () => silentWav(1500) });
-      const id = overlay.paidDonation('Ann');
+      const id = await overlay.paidDonation('Ann');
       overlay.publish(id, 'Ann', { speak: true });
       await overlay.waitUntilShown('Ann');
       await overlay.waitUntilIdle();
@@ -97,7 +98,7 @@ describe('overlay alert queue', () => {
           throw new Error('Piper is down');
         },
       });
-      const ids = ['Ann', 'Bob'].map((name) => overlay!.paidDonation(name));
+      const ids = [await overlay.paidDonation('Ann'), await overlay.paidDonation('Bob')];
       overlay.publish(ids[0]!, 'Ann', { speak: true });
       overlay.publish(ids[1]!, 'Bob');
       await overlay.waitUntilShown('Ann', 'Bob');
@@ -109,7 +110,7 @@ describe('overlay alert queue', () => {
   describe('reconnect', () => {
     it('does not show an alert twice when the connection drops while it is on screen', async () => {
       overlay = await openOverlay(browser, { durationMs: 6000 });
-      const id = overlay.paidDonation('Ann');
+      const id = await overlay.paidDonation('Ann');
       overlay.publish(id, 'Ann');
       await overlay.waitUntilShown('Ann');
       await overlay.stopServer();
@@ -124,13 +125,13 @@ describe('overlay alert queue', () => {
 
     it('shows what was missed while the server was away, once, and nothing it already showed', async () => {
       overlay = await openOverlay(browser);
-      const before = overlay.paidDonation('Before');
+      const before = await overlay.paidDonation('Before');
       overlay.publish(before, 'Before');
       await overlay.waitUntilShown('Before');
       await overlay.waitUntilIdle();
 
       await overlay.stopServer();
-      const missed = [overlay.paidDonation('First'), overlay.paidDonation('Second')];
+      const missed = [await overlay.paidDonation('First'), await overlay.paidDonation('Second')];
       await overlay.startServerAgain();
 
       await overlay.waitUntilShown('Before', 'First', 'Second');

@@ -12,6 +12,7 @@ import { buildApp } from '../../src/app.ts';
 import { loadConfig } from '../../src/config.ts';
 import { createAlertSpeech } from '../../src/tts/alert-speech.ts';
 import { createInMemoryStore } from '../support/in-memory-store.ts';
+import { paidDonation } from '../support/paid-donation.ts';
 
 const token = 'overlay-token-for-tests-0123456789';
 
@@ -79,15 +80,7 @@ export async function openOverlay(
     eventLog: store.eventLog,
 
     /** A paid donation, waiting to be shown; nothing is sent to the overlay. */
-    paidDonation(donorName: string): string {
-      const { publicId } = store.donations.create({ donorName, message: '', amountMinor: 500, currency: 'usd' });
-      store.donations.applyPaymentUpdate(
-        publicId,
-        { status: 'finished', paymentId: `p-${donorName}`, invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
-        'confirmed',
-      );
-      return publicId;
-    },
+    paidDonation: (donorName: string) => paidDonation(store, donorName),
 
     publish(id: string, donorName: string, extra: Partial<OverlayAlert> = {}): void {
       alertHub.publish({ id, donorName, message: '', amount: '$5.00', speak: false, ...extra });
