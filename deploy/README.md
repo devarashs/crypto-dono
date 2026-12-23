@@ -163,4 +163,5 @@ Database migrations run automatically on start. Take a backup first
 | Browser cannot connect | Lightsail firewall has 80 and 443 open; DNS points at the static IP (`dig +short dono.example.com`) |
 | Certificate errors | `docker compose logs caddy`. With Cloudflare, the record must be DNS only (grey) while the first certificate is issued |
 | Service exits on start | `docker compose logs crypto-dono` lists every invalid `.env` setting |
+| A paid donation is missing | `docker compose logs crypto-dono \| grep -i -e payment -e IPN`. Checks with NOWPayments that fail are logged as "Could not check payments". If `/admin?all=1` says "Checkout not started", no webhook ever arrived: resend it from the NOWPayments dashboard |
 | Everything is slow | `free -h`: swap should exist; if it is always full, move to the 1 GB plan |

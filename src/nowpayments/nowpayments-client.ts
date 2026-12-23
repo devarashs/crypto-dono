@@ -4,6 +4,7 @@
  * API reference: https://documenter.getpostman.com/view/7907941/2s93JusNJt
  */
 import { z } from 'zod';
+import { parsePaymentReport, type PaymentReport } from './payment-report.ts';
 
 export const nowPaymentsBaseUrls = {
   production: 'https://api.nowpayments.io/v1',
@@ -50,6 +51,7 @@ const invoiceResponseSchema = z.object({
 
 export type NowPaymentsClient = {
   createInvoice(request: CreateInvoiceRequest): Promise<Invoice>;
+  getPayment(paymentId: string, signal?: AbortSignal): Promise<PaymentReport>;
 };
 
 export type NowPaymentsClientOptions = {
@@ -103,6 +105,28 @@ export function createNowPaymentsClient(options: NowPaymentsClientOptions): NowP
       }
       const parsed = invoiceResponseSchema.parse(JSON.parse(responseText));
       return { invoiceId: parsed.id, invoiceUrl: parsed.invoice_url };
+    },
+
+    /**
+     * Reads the current state of a payment (GET /payment/:payment_id). Needs only
+     * the API key, and it must be the one the invoice was created with.
+     *
+     * @param signal Cancels the request, besides the usual timeout.
+     * @throws {NowPaymentsApiError} On a non-2xx response.
+     * @throws {z.ZodError} If the answer does not describe a payment.
+     * @throws {DOMException | TypeError} On a timeout, cancellation or network failure.
+     */
+    async getPayment(paymentId, signal) {
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const response = await fetchImplementation(`${options.baseUrl}/payment/${encodeURIComponent(paymentId)}`, {
+        headers: { 'x-api-key': options.apiKey },
+        signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
+      });
+      const responseText = await response.text();
+      if (!response.ok) {
+        throw new NowPaymentsApiError(response.status, responseText.slice(0, 500));
+      }
+      return parsePaymentReport(JSON.parse(responseText));
     },
   };
 }

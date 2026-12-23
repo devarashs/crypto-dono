@@ -95,6 +95,10 @@ const twitchChat = createTwitchChatClient({
   onRemoval: (removal) => chat.remove(removal),
   log: (message) => app.log.info(message),
 });
+const nowPayments = createNowPaymentsClient({
+  apiKey: config.nowPayments.apiKey,
+  baseUrl: config.nowPayments.baseUrl,
+});
 const app = buildApp(config, {
   dashboardHub,
   streamStatus,
@@ -112,10 +116,8 @@ const app = buildApp(config, {
     },
   }),
   ...(kickApi !== undefined && { kick: { api: kickApi, publicKey: createKickPublicKeySource() } }),
-  nowPayments: createNowPaymentsClient({
-    apiKey: config.nowPayments.apiKey,
-    baseUrl: config.nowPayments.baseUrl,
-  }),
+  nowPayments,
+  paymentStatus: nowPayments,
   // Next to the database, so it lives in the same persistent volume.
   ...(config.adminPassword !== null && {
     adminSessionSecret: loadOrCreateSessionSecret(join(dirname(config.databasePath), 'session-secret')),

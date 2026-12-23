@@ -314,6 +314,19 @@ NOWPayments retries a webhook that fails (how often is set in its dashboard,
 under Instant payment notifications), and you can resend one by hand from the
 dashboard, so an alert can still arrive once the service is back.
 
+The service also asks NOWPayments itself about payments it has heard of but not
+seen finish: a few minutes after the last news at first, then less often, up to
+twice a day, until 14 days after the payment was first seen. This recovers most
+missed webhooks, and money sent after a payment expired, for which NOWPayments
+sends no webhook. It needs no setting beyond `NOWPAYMENTS_API_KEY`.
+
+It cannot recover a payment whose **first** webhook never arrived, because it does
+not know that payment exists. Looking one up needs your NOWPayments password,
+which the service does not ask for. After a long outage, compare the payments
+history in your NOWPayments dashboard with `/admin?all=1`: a paid donation that
+still says "Checkout not started" is one of these. Resend its webhook from the
+dashboard.
+
 **Run it behind a reverse proxy or tunnel, never with its port open directly to
 the internet.** The service trusts the `X-Forwarded-For` and `X-Forwarded-Proto`
 headers that a proxy sets. Exposed directly, a visitor could forge them to get

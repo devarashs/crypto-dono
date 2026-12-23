@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { runInTransaction, type Database } from '../database.ts';
 import type { PaymentAmounts } from '../nowpayments/received-amount.ts';
 import { donorNameKey } from './donor-name-key.ts';
-import { createPaymentLedger, paymentValue, summarisePayments, type Payment } from './payment-ledger.ts';
+import { createPaymentLedger, paymentValue, summarisePayments, type Payment, type UnsettledPayment } from './payment-ledger.ts';
 import { isForwardTransition, type AlertThresholdStatus } from './payment-status.ts';
 
 /** Every status NOWPayments reports, plus `created` for "invoice not yet made". */
@@ -306,6 +306,20 @@ export function createDonationRepository(database: Database, now: () => Date = (
           ? ({ outcome: 'applied', donation, alertTriggered } as const)
           : ({ outcome: 'repeat-deposit', donation } as const);
       });
+    },
+
+    /**
+     * Payments worth asking NOWPayments about, longest unheard of first.
+     *
+     * @param createdSince ISO timestamp; older payments are given up on.
+     */
+    listUnsettledPayments(createdSince: string): UnsettledPayment[] {
+      return ledger.unsettled(createdSince);
+    },
+
+    /** Records that NOWPayments was asked about a payment, whatever it answered. */
+    markPaymentChecked(paymentId: string): void {
+      ledger.markChecked(paymentId, now().toISOString());
     },
 
     /** The payments made towards a donation, oldest first. */

@@ -293,6 +293,15 @@ export const migrations: readonly Migration[] = [
         ON CONFLICT DO NOTHING;
     `,
   },
+  {
+    version: 15,
+    description: 'Record when NOWPayments was last asked about a payment',
+    sql: `
+      -- NULL until the first time; callbacks move updated_at instead.
+      ALTER TABLE payments ADD COLUMN checked_at TEXT;
+      CREATE INDEX payments_created_at ON payments (created_at);
+    `,
+  },
 ];
 
 /** The schema version a freshly opened database ends up at. */

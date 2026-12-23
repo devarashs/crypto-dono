@@ -109,3 +109,28 @@ describe('createInvoice', () => {
     await expect(client.createInvoice(invoiceRequest)).rejects.toMatchObject({ name: 'TimeoutError' });
   });
 });
+
+describe('getPayment', () => {
+  const body = { payment_id: 5077125051, payment_status: 'finished', order_id: 'o', actually_paid: 0.5, pay_amount: 1 };
+
+  it('asks for one payment with the API key', async () => {
+    const fetchMock = fakeFetch(200, JSON.stringify(body));
+    const client = createNowPaymentsClient({ apiKey: 'key-1', baseUrl: 'https://api.test/v1', fetch: fetchMock });
+    expect(await client.getPayment('5077125051')).toMatchObject({ payment_id: '5077125051', payment_status: 'finished', actually_paid: '0.5' });
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe('https://api.test/v1/payment/5077125051');
+    expect(init).toMatchObject({ headers: { 'x-api-key': 'key-1' } });
+    expect(init?.method ?? 'GET').toBe('GET');
+  });
+
+  it('cannot be pointed at another path by an odd id', async () => {
+    const fetchMock = fakeFetch(200, JSON.stringify(body));
+    await createNowPaymentsClient({ apiKey: 'k', baseUrl: 'https://api.test/v1', fetch: fetchMock }).getPayment('../x?y');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.test/v1/payment/..%2Fx%3Fy');
+  });
+
+  it('reports a refusal with its status', async () => {
+    const client = createNowPaymentsClient({ apiKey: 'k', baseUrl: 'https://api.test/v1', fetch: fakeFetch(429, 'slow down') });
+    await expect(client.getPayment('1')).rejects.toMatchObject({ name: 'NowPaymentsApiError', statusCode: 429 });
+  });
+});
