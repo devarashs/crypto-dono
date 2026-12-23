@@ -187,7 +187,8 @@ export function createDonationRepository(database: Database, now: () => Date = (
       status: known !== undefined && !isForwardTransition(known.status, donation.status) ? known.status : donation.status,
       payCurrency: known?.payCurrency ?? donation.payCurrency,
       ...kept,
-      carriedMinor: kept.carriedMinor ?? (isOnlyPayment ? donation.creditedMinor : null),
+      // The earlier version's figure is the later one.
+      carriedMinor: (isOnlyPayment ? donation.creditedMinor : null) ?? kept.carriedMinor,
       createdAt: known?.createdAt ?? donation.updatedAt,
       updatedAt: donation.updatedAt,
     });
