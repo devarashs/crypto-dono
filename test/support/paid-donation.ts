@@ -34,7 +34,7 @@ export async function paidDonation(store: ReturnType<typeof createInMemoryStore>
     order_id: publicId,
     pay_amount: 0.07,
     pay_currency: 'ltc',
-    payment_id: 1,
+    payment_id: `payment-${publicId}`,
     payment_status: 'finished',
     price_amount: 5,
     price_currency: 'usd',

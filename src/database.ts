@@ -255,6 +255,44 @@ export const migrations: readonly Migration[] = [
         WHERE alert_pending = 1;
     `,
   },
+  {
+    version: 14,
+    description: 'Record each payment towards a donation in its own row',
+    sql: `
+      -- The payment columns on donations stay, as the summary of these rows that
+      -- lists and boards read (and that earlier versions of the service need).
+      CREATE TABLE payments (
+        payment_id TEXT PRIMARY KEY,
+        donation_id INTEGER NOT NULL REFERENCES donations (id),
+        -- Set on a repeat or wrong-asset deposit: the payment it was sent to.
+        parent_payment_id TEXT,
+        status TEXT NOT NULL CHECK (status IN (
+          'waiting', 'confirming', 'confirmed', 'sending',
+          'partially_paid', 'finished', 'failed', 'refunded', 'expired'
+        )),
+        pay_currency TEXT,
+        -- As NOWPayments sent them: the price, what was due and what arrived.
+        price_amount TEXT,
+        price_currency TEXT,
+        pay_amount TEXT,
+        actually_paid TEXT,
+        -- For payments from before this table: what the donation was credited,
+        -- used until NOWPayments reports the amounts above.
+        carried_minor INTEGER CHECK (carried_minor >= 0),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX payments_donation ON payments (donation_id);
+      -- Only the latest payment of each donation is known. No amount changes:
+      -- the donation keeps its credit and the payment carries the same.
+      INSERT INTO payments (payment_id, donation_id, status, pay_currency, actually_paid, carried_minor, created_at, updated_at)
+        SELECT nowpayments_payment_id, id, status, pay_currency, actually_paid, credited_minor, created_at, updated_at
+        FROM donations
+        WHERE nowpayments_payment_id IS NOT NULL AND status <> 'created'
+        ORDER BY id DESC
+        ON CONFLICT DO NOTHING;
+    `,
+  },
 ];
 
 /** The schema version a freshly opened database ends up at. */

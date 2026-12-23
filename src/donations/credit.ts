@@ -20,6 +20,16 @@ export function creditFor(
   return countsInFull ? requested.amountMinor : Number(received.numerator / received.denominator);
 }
 
+/** Adds up amounts in one currency, exactly; `null` when there are none. */
+export function sumReceived(amounts: readonly ReceivedAmount[]): ReceivedAmount | null {
+  if (amounts.length === 0) return null;
+  return amounts.reduce((total, amount) => ({
+    numerator: total.numerator * amount.denominator + amount.numerator * total.denominator,
+    denominator: total.denominator * amount.denominator,
+    currency: total.currency,
+  }));
+}
+
 /** The sound this donation bought, or `null` if there was none or it was not paid in full. */
 export function purchasedSound(donation: Donation): PurchasedSound | null {
   return (donation.creditedMinor ?? 0) >= donation.amountMinor ? donation.sound : null;

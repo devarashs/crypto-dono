@@ -81,7 +81,7 @@ describe('message filters, end to end', () => {
 
   async function payViaWebhook(publicId: string) {
     const amounts = { price_amount: donations.findByPublicId(publicId)!.amountMinor / 100, price_currency: 'usd', pay_amount: 1, actually_paid: 1 };
-    const payload = { payment_id: 1, payment_status: 'finished', order_id: publicId, invoice_id: null, ...amounts };
+    const payload = { payment_id: `payment-${publicId}`, payment_status: 'finished', order_id: publicId, invoice_id: null, ...amounts };
     const signature = createHmac('sha512', ipnSecret).update(JSON.stringify(sortObject(payload))).digest('hex');
     const response = await app.inject({
       method: 'POST',

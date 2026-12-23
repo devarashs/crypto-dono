@@ -4,10 +4,10 @@
  */
 import { randomBytes } from 'node:crypto';
 import { runInTransaction, type Database } from '../database.ts';
-import type { ReceivedAmount } from '../nowpayments/received-amount.ts';
-import { creditFor } from './credit.ts';
+import type { PaymentAmounts } from '../nowpayments/received-amount.ts';
 import { donorNameKey } from './donor-name-key.ts';
-import { isForwardTransition, isUnpaidOutcome, reachesAlertThreshold, type AlertThresholdStatus } from './payment-status.ts';
+import { createPaymentLedger, paymentValue, summarisePayments, type Payment } from './payment-ledger.ts';
+import { isForwardTransition, type AlertThresholdStatus } from './payment-status.ts';
 
 /** Every status NOWPayments reports, plus `created` for "invoice not yet made". */
 export const donationStatuses = [
@@ -38,6 +38,7 @@ export type Donation = {
    */
   readonly creditedMinor: number | null;
   readonly currency: string;
+  /** This and the payment fields below describe the payment furthest along. */
   readonly status: DonationStatus;
   readonly nowpaymentsInvoiceId: string | null;
   readonly nowpaymentsPaymentId: string | null;
@@ -57,29 +58,26 @@ export type Donation = {
 
 export type PurchasedSound = { readonly id: string; readonly name: string };
 
-/** The payment facts carried by one NOWPayments IPN. */
-export type PaymentUpdate = {
+/** The facts NOWPayments reports about one payment. */
+export type PaymentUpdate = PaymentAmounts & {
   readonly status: DonationStatus;
   readonly paymentId: string;
   readonly invoiceId: string | null;
   readonly payCurrency: string | null;
-  readonly actuallyPaid: string | null;
-  /** The value that arrived, or `null` when the IPN did not say. */
-  readonly received: ReceivedAmount | null;
+  /** Set on a repeat or wrong-asset deposit: the payment it was sent to. */
+  readonly parentPaymentId: string | null;
 };
 
 export type PaymentUpdateResult =
   | { readonly outcome: 'unknown-donation' }
-  /** The IPN names a different invoice than the one this donation created. */
+  /** It names another invoice than this donation's, or a payment of another donation. */
   | { readonly outcome: 'invoice-mismatch'; readonly donation: Donation }
-  /** Older than what is already recorded, e.g. a delayed retry. Nothing changed. */
+  /** Older than what is recorded for this payment, e.g. a delayed retry. Nothing changed. */
   | { readonly outcome: 'stale'; readonly donation: Donation }
-  /**
-   * A second payment that cannot replace the one recorded: it is worth
-   * less or came to nothing. Or the recorded payment changed coin, so its amounts
-   * cannot be compared. Nothing changed. A row holds one payment; they are not added up.
-   */
-  | { readonly outcome: 'other-payment'; readonly donation: Donation }
+  /** The payment changed coin, so its amounts cannot be compared. Nothing changed. */
+  | { readonly outcome: 'coin-changed'; readonly donation: Donation }
+  /** Recorded for the streamer to see, but credits nothing. */
+  | { readonly outcome: 'repeat-deposit'; readonly donation: Donation }
   | { readonly outcome: 'applied'; readonly donation: Donation; readonly alertTriggered: boolean };
 
 export type NewDonation = {
@@ -128,7 +126,9 @@ export function createDonationRepository(database: Database, now: () => Date = (
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     RETURNING *
   `);
+  const ledger = createPaymentLedger(database);
   const findByPublicIdStatement = database.prepare('SELECT * FROM donations WHERE public_id = ?');
+  const findByIdStatement = database.prepare('SELECT * FROM donations WHERE id = ?');
   const applyPaymentStatement = database.prepare(`
     UPDATE donations
     SET status = ?, nowpayments_payment_id = ?, pay_currency = ?, actually_paid = ?, credited_minor = ?,
@@ -151,7 +151,9 @@ export function createDonationRepository(database: Database, now: () => Date = (
   // each page is an index range scan however deep the history goes.
   const listPageStatement = database.prepare(`
     SELECT * FROM donations
-    WHERE id < ? AND (? = 0 OR alert_triggered_at IS NOT NULL)
+    WHERE id < ? AND (? = 0 OR alert_triggered_at IS NOT NULL OR EXISTS (
+      SELECT 1 FROM payments WHERE donation_id = donations.id AND parent_payment_id IS NOT NULL
+    ))
     ORDER BY id DESC
     LIMIT ?
   `);
@@ -160,6 +162,34 @@ export function createDonationRepository(database: Database, now: () => Date = (
     WHERE public_id = ?
     RETURNING *
   `);
+
+  /**
+   * An earlier version of the service, run for a while after this one, updates
+   * the donation but not its payments. Brings the payment it wrote about up to date.
+   */
+  function adoptPaymentFromDonation(donation: Donation): void {
+    if (donation.nowpaymentsPaymentId === null || donation.status === 'created') return;
+    const known = ledger.find(donation.nowpaymentsPaymentId);
+    if (known !== undefined && known.status === donation.status && known.actuallyPaid === donation.actuallyPaid) return;
+    if (known !== undefined && known.donationId !== donation.id) return;
+    // The credit on the donation may come from its other payments, and counting
+    // it here as well would double it. Unknown is the safe reading then.
+    const isOnlyPayment = ledger.forDonation(donation.id).every((payment) => payment.paymentId === donation.nowpaymentsPaymentId);
+    ledger.save({
+      paymentId: donation.nowpaymentsPaymentId,
+      donationId: donation.id,
+      parentPaymentId: known?.parentPaymentId ?? null,
+      status: donation.status,
+      payCurrency: donation.payCurrency,
+      priceAmount: null,
+      priceCurrency: null,
+      payAmount: null,
+      actuallyPaid: donation.actuallyPaid,
+      carriedMinor: isOnlyPayment ? donation.creditedMinor : null,
+      createdAt: known?.createdAt ?? donation.updatedAt,
+      updatedAt: donation.updatedAt,
+    });
+  }
 
   return {
     /**
@@ -193,69 +223,94 @@ export function createDonationRepository(database: Database, now: () => Date = (
     },
 
     /**
-     * Records a payment status change and decides, atomically, whether it
-     * triggers the donation's alert.
+     * Records what NOWPayments reports about a payment, works out the donation's
+     * state from all its payments, and decides, atomically, whether that triggers
+     * the donation's alert.
      *
      * Idempotent: replaying the same IPN, or any IPN after the alert fired,
      * never returns `alertTriggered: true` a second time. Updates that would move
-     * the status backwards are ignored.
+     * that payment's status backwards are ignored.
      *
      * The alert also waits until the amount received is known, and the credited
      * amount follows every later IPN, so it is right whichever status fires it.
      *
      * @param publicId The donation's public id, which NOWPayments echoes as `order_id`.
+     *   `null` when it did not; a repeat deposit is then placed by its parent.
      * @param threshold The status from which a payment earns its alert.
      * @param tolerancePercent How far short a payment may fall and still count in full.
      */
     applyPaymentUpdate(
-      publicId: string,
+      publicId: string | null,
       update: PaymentUpdate,
       threshold: AlertThresholdStatus,
       tolerancePercent = 0,
     ): PaymentUpdateResult {
       return runInTransaction(database, () => {
-        const row = findByPublicIdStatement.get(publicId) as DonationRow | undefined;
+        const parent = update.parentPaymentId === null ? undefined : ledger.find(update.parentPaymentId);
+        const row = (
+          publicId !== null
+            ? findByPublicIdStatement.get(publicId)
+            : parent !== undefined
+              ? findByIdStatement.get(parent.donationId)
+              : undefined
+        ) as DonationRow | undefined;
         if (row === undefined) return { outcome: 'unknown-donation' } as const;
         const current = toDonation(row);
+        adoptPaymentFromDonation(current);
+        const known = ledger.find(update.paymentId);
         if (
-          current.nowpaymentsInvoiceId !== null &&
-          update.invoiceId !== null &&
-          current.nowpaymentsInvoiceId !== update.invoiceId
+          (known !== undefined && known.donationId !== current.id) ||
+          (current.nowpaymentsInvoiceId !== null &&
+            update.invoiceId !== null &&
+            current.nowpaymentsInvoiceId !== update.invoiceId)
         ) {
           return { outcome: 'invoice-mismatch', donation: current } as const;
         }
-        if (!isForwardTransition(current.status, update.status)) {
+        if (known !== undefined && !isForwardTransition(known.status, update.status)) {
           return { outcome: 'stale', donation: current } as const;
         }
-
-        const samePayment = current.nowpaymentsPaymentId === update.paymentId;
-        // An IPN with no usable amount, or 0, does not undo what this payment already showed.
-        const knownCredit = samePayment ? current.creditedMinor : null;
-        const received = knownCredit !== null && update.received?.numerator === 0n ? null : update.received;
-        const reportedCredit = creditFor(current, received, tolerancePercent);
-        if (!canReplacePayment(current, update, reportedCredit ?? 0)) {
-          return { outcome: 'other-payment', donation: current } as const;
+        if (known !== undefined && coinChanged(known, update)) {
+          return { outcome: 'coin-changed', donation: current } as const;
         }
-        const credited = reportedCredit ?? knownCredit;
 
         const timestamp = now().toISOString();
+        // Once known to be a repeat deposit, always one, even if a report leaves it out.
+        const parentPaymentId = update.parentPaymentId ?? known?.parentPaymentId ?? null;
+        ledger.save({
+          paymentId: update.paymentId,
+          donationId: current.id,
+          parentPaymentId,
+          status: update.status,
+          payCurrency: update.payCurrency ?? known?.payCurrency ?? null,
+          ...amountsToKeep(known, update, current.currency),
+          createdAt: known?.createdAt ?? timestamp,
+          updatedAt: timestamp,
+        });
+
+        const summary = summarisePayments(current, ledger.forDonation(current.id), threshold, tolerancePercent);
+        // A repeat deposit earns nothing, so it must not use up the one alert either.
         const alertTriggered =
-          current.alertTriggeredAt === null &&
-          reachesAlertThreshold(update.status, threshold) &&
-          credited !== null &&
-          credited > 0;
+          parentPaymentId === null && current.alertTriggeredAt === null && (summary.creditedMinor ?? 0) > 0;
         const updatedRow = applyPaymentStatement.get(
-          update.status,
-          update.paymentId,
-          update.payCurrency ?? (samePayment ? current.payCurrency : null),
-          update.actuallyPaid,
-          credited,
+          summary.payment?.status ?? 'created',
+          summary.payment?.paymentId ?? null,
+          summary.payment?.payCurrency ?? null,
+          summary.payment?.actuallyPaid ?? null,
+          summary.creditedMinor,
           alertTriggered ? timestamp : null,
           timestamp,
-          publicId,
+          current.publicId,
         ) as DonationRow;
-        return { outcome: 'applied', donation: toDonation(updatedRow), alertTriggered } as const;
+        const donation = toDonation(updatedRow);
+        return parentPaymentId === null
+          ? ({ outcome: 'applied', donation, alertTriggered } as const)
+          : ({ outcome: 'repeat-deposit', donation } as const);
       });
+    },
+
+    /** The payments made towards a donation, oldest first. */
+    listPayments(donationId: number): Payment[] {
+      return ledger.forDonation(donationId);
     },
 
     /**
@@ -315,19 +370,29 @@ export function createDonationRepository(database: Database, now: () => Date = (
   };
 }
 
-/** Whether an update may overwrite the payment recorded on the donation. */
-function canReplacePayment(current: Donation, update: PaymentUpdate, credit: number): boolean {
-  if (current.nowpaymentsPaymentId === update.paymentId) {
-    // A payment whose coin changed received the wrong asset. Its amount may be
-    // measured against a price in the first coin, making a small sum look large.
-    return (
-      current.payCurrency === null ||
-      update.payCurrency === null ||
-      current.payCurrency.toLowerCase() === update.payCurrency.toLowerCase()
-    );
-  }
-  if ((current.creditedMinor ?? 0) === 0 || isUnpaidOutcome(current.status)) return true;
-  return !isUnpaidOutcome(update.status) && credit >= (current.creditedMinor ?? 0);
+/**
+ * A payment whose coin changed received the wrong asset. Its amount may be
+ * measured against a price in the first coin, making a small sum look large.
+ */
+function coinChanged(known: Payment, update: PaymentUpdate): boolean {
+  return (
+    known.payCurrency !== null &&
+    update.payCurrency !== null &&
+    known.payCurrency.toLowerCase() !== update.payCurrency.toLowerCase()
+  );
+}
+
+/** A report with no usable amount, or 0, does not undo what this payment already showed. */
+function amountsToKeep(
+  known: Payment | undefined,
+  update: PaymentUpdate,
+  currency: string,
+): PaymentAmounts & Pick<Payment, 'carriedMinor'> {
+  const reported = paymentValue({ ...update, carriedMinor: null }, currency);
+  const keepKnown =
+    known !== undefined && paymentValue(known, currency) !== null && (reported === null || reported.numerator === 0n);
+  const { priceAmount, priceCurrency, payAmount, actuallyPaid } = keepKnown ? known : update;
+  return { priceAmount, priceCurrency, payAmount, actuallyPaid, carriedMinor: keepKnown ? known.carriedMinor : null };
 }
 
 /** 128 random bits, URL-safe. Unguessable, so a donation id grants nothing. */
