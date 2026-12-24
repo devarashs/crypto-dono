@@ -11,6 +11,7 @@ import { createAlertHub } from './alerts/alert-hub.ts';
 import { createAlertSpeech } from './tts/alert-speech.ts';
 import { createPiperClient } from './tts/piper-client.ts';
 import { createDonationRepository } from './donations/donation-repository.ts';
+import { createGoalStore } from './donations/goal.ts';
 import { createLeaderboardQueries } from './donations/leaderboard.ts';
 import { createConnectionStore } from './platforms/connection-store.ts';
 import { createTwitchApi } from './twitch/twitch-api.ts';
@@ -106,6 +107,7 @@ const app = buildApp(config, {
   chat,
   donations: createDonationRepository(database),
   leaderboard: createLeaderboardQueries(database),
+  goals: createGoalStore(database),
   connections,
   eventLog: createEventLog(database),
   subscriptionHealth,

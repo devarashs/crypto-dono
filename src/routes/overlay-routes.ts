@@ -9,6 +9,8 @@
  *   GET  /overlay/:token/alerts/:id/speech    the alert read aloud, as WAV, if TTS is on
  *   GET  /overlay/:token/board                on-stream table of the biggest donations
  *   GET  /overlay/:token/board.json           its data, polled by the table
+ *   GET  /overlay/:token/goal                 progress towards the donation goal
+ *   GET  /overlay/:token/goal.json            its data, polled by the page
  *   GET  /overlay/:token/scene/:kind          full-screen scene: starting-soon, brb, ending-soon
  *   GET  /overlay/:token/scene/feed.json      top donors and latest donations for the scenes
  *   GET  /overlay/:token/scene/qr.svg         QR code of the donation page
@@ -34,6 +36,7 @@ import type { Config } from '../config.ts';
 import type { AlertSpeech } from '../tts/alert-speech.ts';
 import { validateDonationForm, type DonationFormValues } from '../donations/donation-form.ts';
 import type { DonationRepository } from '../donations/donation-repository.ts';
+import { goalPercent, type GoalStore } from '../donations/goal.ts';
 import type { LeaderboardQueries } from '../donations/leaderboard.ts';
 import { registerLiveOverlayRoutes, type LiveOverlayDependencies } from './live-overlay-routes.ts';
 import { emoteImageOrigins } from '../dashboard/chat.ts';
@@ -54,6 +57,9 @@ const boardSize = 10;
 
 /** How often the on-stream table re-reads its data. New donations are rare; this is plenty. */
 const boardRefreshMs = 15_000;
+
+/** The goal moves while viewers watch it, so it follows an alert within seconds. */
+const goalRefreshMs = 3_000;
 
 /**
  * Comment line sent periodically on the event stream. Cloudflare and most
@@ -79,6 +85,8 @@ export type OverlayRouteDependencies = {
   readonly alertSpeech?: AlertSpeech;
   /** Read-only queries behind the on-stream table of biggest donations. */
   readonly leaderboard: LeaderboardQueries;
+  /** The donation goal; its overlay does not exist when absent. */
+  readonly goals?: GoalStore;
   /** Chat and viewer count for stream pages; absent in tests that do not need them. */
   readonly live?: Omit<LiveOverlayDependencies, 'bannedWords' | 'contentSecurityPolicy'>;
   /** Injected for tests. */
@@ -93,7 +101,7 @@ const overlayContentSecurityPolicy =
 type TokenParams = { token: string };
 
 export function registerOverlayRoutes(app: FastifyInstance, dependencies: OverlayRouteDependencies): void {
-  const { config, donations, pendingAlerts, alertHub, presentAlert, publishAlert, publishEvent, prepareSpeech, alertSpeech, leaderboard } =
+  const { config, donations, pendingAlerts, alertHub, presentAlert, publishAlert, publishEvent, prepareSpeech, alertSpeech, leaderboard, goals } =
     dependencies;
   const bannedWords = createBannedWordFilter(config.filters.bannedWords);
   const now = dependencies.now ?? (() => new Date());
@@ -191,6 +199,50 @@ export function registerOverlayRoutes(app: FastifyInstance, dependencies: Overla
     }));
     return reply.header('cache-control', 'no-store').send({ donations: rows });
   });
+
+  if (goals !== undefined) {
+    app.get<{ Params: TokenParams }>('/overlay/:token/goal', async (_request, reply) => {
+      reply.header('content-security-policy', overlayContentSecurityPolicy);
+      const page = html`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Donation goal</title>
+    <link rel="stylesheet" href="/static/goal.css">
+    <script src="/static/goal.js" type="module"></script>
+  </head>
+  <!-- Relative to /overlay/<token>/goal, so the token is never written into the page. -->
+  <body data-data-url="goal.json" data-refresh-ms="${goalRefreshMs}">
+    <section class="goal" id="goal" aria-labelledby="goal-title" hidden>
+      <div class="goal__header">
+        <h1 class="goal__title" id="goal-title"></h1>
+        <span class="goal__percent" id="goal-percent"></span>
+      </div>
+      <div class="goal__track" id="goal-track" role="progressbar" aria-labelledby="goal-title" aria-valuemin="0" aria-valuemax="100">
+        <div class="goal__fill" id="goal-fill"></div>
+      </div>
+      <p class="goal__amounts"><span class="goal__raised" id="goal-raised"></span> of <span id="goal-target"></span></p>
+    </section>
+  </body>
+</html>`;
+      return sendHtml(reply, 200, page);
+    });
+
+    app.get<{ Params: TokenParams }>('/overlay/:token/goal.json', async (_request, reply) => {
+      const goal = goals.progress();
+      return reply.header('cache-control', 'no-store').send({
+        goal:
+          goal === null
+            ? null
+            : {
+                title: goal.title,
+                raised: formatMoneyForDisplay(goal.raisedMinor, goal.currency),
+                target: formatMoneyForDisplay(goal.targetMinor, goal.currency),
+                percent: goalPercent(goal),
+              },
+      });
+    });
+  }
 
   app.get<{ Params: TokenParams }>('/overlay/:token', async (request, reply) => {
     reply.header('content-security-policy', overlayContentSecurityPolicy);
