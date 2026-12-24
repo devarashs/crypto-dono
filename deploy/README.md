@@ -8,6 +8,14 @@ The result: Caddy on ports 80 and 443 with an automatic HTTPS certificate, the
 app and (optionally) Piper behind it on a private Docker network, a swap file as
 headroom for image builds, and a nightly database backup.
 
+- Setting up a new server: start at [step 1](#1-before-you-start).
+- Already have one, and it is a while ago:
+  [Coming back to an older installation](#coming-back-to-an-older-installation).
+
+The commands assume the user `ubuntu` and the folder `/home/ubuntu/crypto-dono`. With
+another user, change both where they appear. Automatic deploys always sign in as
+`ubuntu`.
+
 ## 1. Before you start
 
 - **Static IP.** In Lightsail: Networking → Create static IP → attach it to the
@@ -40,6 +48,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swappiness.conf && sudo sysctl --system
 
 # Docker Engine and Compose from Docker's own apt repository.
+# On Debian, write debian instead of ubuntu in the two download.docker.com addresses.
 sudo apt-get update && sudo apt-get install -y ca-certificates curl
 sudo install -m 0755 -d /etc/apt/keyrings
 sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
@@ -53,17 +62,22 @@ sudo apt-get install -y unattended-upgrades
 
 ## 3. Get the code onto the server
 
-Either clone it (`git clone <repository> crypto-dono`) or copy it from your
-machine. Then:
+Copy the repository's address from the green **Code** button on GitHub. Cloning, not
+copying the files, is what lets `deploy/update.sh` update it later:
 
 ```bash
+cd ~
+git clone <repository address> crypto-dono
 cd ~/crypto-dono
 cp .env.example .env
 chmod 600 .env
 nano .env
 ```
 
-Fill in the settings from the main README, and add these production lines:
+Fill in the four required settings and `ADMIN_PASSWORD`
+([main README](../README.md#quick-start)). `openssl rand -hex 24` makes an overlay
+token. Then set these, with your own address. `PUBLIC_BASE_URL` and `TTS_URL` are
+already in the file, so change them there; add the others at the end:
 
 ```
 PUBLIC_BASE_URL=https://dono.example.com
@@ -102,7 +116,31 @@ Add:
 ```
 
 Run `sh deploy/backup.sh` once by hand to check it. Backups older than 14 days
-are deleted.
+are deleted. `BACKUP_DIR` and `BACKUP_KEEP_DAYS` in front of the command change the
+folder and the number of days.
+
+This saves the database only. Keep a copy of `.env` and the `custom` folder somewhere
+else too.
+
+### Restoring a backup
+
+This replaces the current database. Put the backup's file name in the first line:
+
+```bash
+backup=crypto-dono-2026-01-31T041500Z.sqlite
+cd ~/crypto-dono
+docker compose stop crypto-dono
+docker compose run --rm --no-deps -T -u root -v "$HOME/backups:/backups:ro" crypto-dono sh -c "
+  cp /backups/$backup data/restored.sqlite &&
+  rm -f data/crypto-dono.sqlite-wal data/crypto-dono.sqlite-shm &&
+  mv data/restored.sqlite data/crypto-dono.sqlite &&
+  chown node:node data/crypto-dono.sqlite"
+docker compose up -d
+```
+
+On a new server, do steps 1 to 4 first, with your old `.env`. Afterwards sign in to
+`/admin` again and, if you use Twitch, click **Disconnect** and then **Connect
+Twitch**: the key its messages are signed with is new.
 
 ## 6. Point everything at the new address
 
@@ -153,7 +191,26 @@ come up. A failed deploy or rollback shows as a red run on GitHub.
 Dependabot (`.github/dependabot.yml`) opens weekly pull requests for npm
 packages, base images and workflow actions. Merging one deploys it.
 
-One-time setup:
+### Turning them on again
+
+If they were set up before and are switched off now:
+
+1. On the server, bring the installation up to date by hand and check that it works
+   ([Coming back to an older installation](#coming-back-to-an-older-installation)).
+2. In the GitHub repository, Settings → Secrets and variables → Actions, check that
+   the secrets `DEPLOY_SSH_KEY`, `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS` exist. GitHub
+   does not show their values. If the server is new or its address changed, or you are
+   not sure, do the one-time setup below again.
+3. Under **Variables**, set `DEPLOY_ENABLED` to `true`.
+
+The next push to `main` deploys. If its `deploy` job fails, the server goes back to
+the version it had.
+
+To switch them off, delete `DEPLOY_ENABLED` or set it to `false`. Also delete the
+variable `DEPLOY_HOST` if there is one: earlier versions used it, and it switches
+deploys on by itself.
+
+### One-time setup
 
 1. On your machine, create a key for GitHub to use (no passphrase):
    `ssh-keygen -t ed25519 -N "" -C crypto-dono-github-deploy -f deploy_key`
@@ -176,19 +233,114 @@ One-time setup:
      it exists.
 4. Delete `deploy_key` from your machine.
 
-To deploy by hand instead, or to retry: `sh deploy/update.sh` on the server.
-
 ## Updating
 
 ```bash
 cd ~/crypto-dono
-git pull                # or copy the new code over
-docker compose pull --ignore-buildable && docker compose build --pull
-docker compose up -d
+sh deploy/update.sh
 ```
 
-Database migrations run automatically on start. Take a backup first
-(`sh deploy/backup.sh`) when an update mentions a migration.
+This is what automatic deploys run. It backs up the database, gets the new version,
+rebuilds, and waits for the service to answer. If it does not, the script goes back to
+the version before. It does nothing when there is no new version; to start a stopped
+service, use `docker compose up -d`.
+
+The database is brought up to date when the new version starts. That only goes
+forward, but an older version still works with a newer database.
+
+## Coming back to an older installation
+
+For an installation from before December 2026, or one that has been switched off for
+a while. That update changed how donations are counted and added database migrations
+12 to 16, so take these steps in order.
+
+**1. Back up.** Do this first, whether or not the service is running. The second line
+matters after `docker compose down`: the older backup script, which the update in step
+3 runs too, needs the containers to exist. It does not start them.
+
+```bash
+cd ~/crypto-dono
+docker compose up --no-start --no-recreate
+sh deploy/backup.sh
+cp .env ~/backups/env-before-update
+ls -lh ~/backups
+```
+
+Check that the newest file is there and not empty, and copy it off the server. Take a
+Lightsail snapshot as well if you can.
+
+**2. See which donations will leave the leaderboard.** The service now counts what
+arrived, and older versions did not record that unless the payment was fully finished.
+Donations that alerted but never reached `finished` therefore leave the leaderboard and
+the on-stream lists. This shows how many, and changes nothing:
+
+```bash
+git fetch origin
+git show origin/main:deploy/preview-credited-amounts.sql > ~/preview-credited-amounts.sql
+docker compose run --rm --no-deps -T crypto-dono node -e "
+  const { DatabaseSync } = require('node:sqlite');
+  const database = new DatabaseSync('data/crypto-dono.sqlite', { readOnly: true });
+  console.table(database.prepare(require('fs').readFileSync(0, 'utf8')).all());
+" < ~/preview-credited-amounts.sql
+```
+
+There is one row per status, and one called `all` with the total for each currency.
+`total_minor` is in the smallest unit, such as cents. An empty table means that none
+will leave. Run this before updating: afterwards it no longer matches.
+
+**3. Update.**
+
+```bash
+sh deploy/update.sh
+docker compose up -d
+docker compose logs --tail 50 crypto-dono
+```
+
+The second command matters only if the script says it is already up to date. The
+migrations run at the first start:
+
+| Migration | What it does |
+| --- | --- |
+| 12 | Records the amount each donation counts for. Finished donations keep theirs |
+| 13 | Keeps follows, subs and other events until OBS has shown them |
+| 14 | Gives each payment its own record |
+| 15 | Records when NOWPayments was last asked about a payment |
+| 16 | Adds a place for the donation goal |
+
+If the script stops because the checkout "has diverged", someone changed files on the
+server. `git status` and `git log origin/main..HEAD` show what; put your own changes
+in the repository before trying again.
+
+**4. Bring back donations that left.** They are not deleted: `/admin` still lists them,
+marked "Received amount not reported". In the NOWPayments dashboard, open the payment
+and send its notification again. The amount is filled in, the donation returns, and it
+does not alert a second time. Two cases differ:
+
+- Payments first seen in the last 14 days are looked up by the service itself.
+- Expired donations stay off the lists unless money arrived after all.
+
+**5. Check what else changed.**
+
+- **Payments made while the service was off.** Compare NOWPayments' payments history
+  with `/admin?all=1`, as described under [Deploying](../README.md#deploying) in the
+  main README.
+- **Admin sign-in.** Sign in again if it asks you to.
+- **Twitch and Kick.** They drop a service that has not answered for a while. If the
+  admin page shows a problem, click **Reconnect**. It checks a minute after the start.
+- **OBS.** Send a test alert. Without Caddy, the port now answers on the server itself
+  only, so OBS on another computer has to use the public address.
+- **New settings.** `TRUST_PROXY`, `UNDERPAYMENT_TOLERANCE_PERCENT`,
+  `DONATION_REPLAY_MINUTES` and `EVENT_REPLAY_MINUTES` have defaults that suit this
+  setup. If Cloudflare's proxy is on, follow
+  [Cloudflare's proxy in front](#cloudflares-proxy-in-front-optional).
+
+**6. Automatic deploys** stay off until you
+[turn them on again](#turning-them-on-again).
+
+**Going back.** The script does this by itself when the new version does not start. By
+hand, check out the old version (`git reset --hard <commit>`) and run
+`docker compose up -d --build`; the older version ignores what the migrations added. To
+undo the migrations as well, [restore the backup](#restoring-a-backup) from step 1.
 
 ## Troubleshooting
 
