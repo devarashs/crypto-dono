@@ -21,6 +21,7 @@ import type { Config } from './config.ts';
 import type { Donation, DonationRepository } from './donations/donation-repository.ts';
 import { createPaymentReconciler } from './donations/payment-reconciler.ts';
 import { createPaymentReportHandler } from './donations/payment-report-handler.ts';
+import type { GoalStore } from './donations/goal.ts';
 import type { LeaderboardQueries } from './donations/leaderboard.ts';
 import type { ConnectionStore } from './platforms/connection-store.ts';
 import { registerTwitchWebhookRoutes, twitchWebhookPath } from './routes/twitch-webhook-routes.ts';
@@ -51,6 +52,8 @@ export type AppDependencies = {
   readonly donations: DonationRepository;
   /** Read-only queries behind the public leaderboard. */
   readonly leaderboard: LeaderboardQueries;
+  /** The donation goal; its pages are left out when absent (tests that do not need it). */
+  readonly goals?: GoalStore;
   /** Which platform channels are linked (Twitch, ...), and webhook de-duplication. */
   readonly connections: ConnectionStore;
   /** Present when Twitch is configured: its API client and the EventSub signing secret. */
@@ -278,6 +281,7 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
       pendingAlerts,
       alertHub: dependencies.alertHub,
       leaderboard: dependencies.leaderboard,
+      ...(dependencies.goals !== undefined && { goals: dependencies.goals }),
       presentAlert,
       publishAlert,
       prepareSpeech,
@@ -331,6 +335,7 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
       registerAdminRoutes(scope, {
         config: { ...config, adminPassword },
         donations: dependencies.donations,
+        ...(dependencies.goals !== undefined && { goals: dependencies.goals }),
         alertHub: dependencies.alertHub,
         pendingAlerts,
         presentAlert,

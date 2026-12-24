@@ -305,6 +305,23 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE donations ADD COLUMN recovery TEXT CHECK (recovery IN ('alerted', 'credited'));
     `,
   },
+  {
+    version: 16,
+    description: 'The donation goal shown on stream',
+    sql: `
+      -- At most one row. How much was raised is not stored: it is added up from
+      -- the donations, so it is right after a refund too.
+      CREATE TABLE donation_goal (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        title TEXT NOT NULL,
+        target_minor INTEGER NOT NULL CHECK (target_minor > 0),
+        currency TEXT NOT NULL,
+        -- The first day that counts, YYYY-MM-DD in UTC.
+        starts_on TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 /** The schema version a freshly opened database ends up at. */

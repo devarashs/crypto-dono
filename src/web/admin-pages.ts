@@ -3,11 +3,12 @@
  * Server-rendered forms with no client JavaScript, like the public pages.
  */
 import type { Donation } from '../donations/donation-repository.ts';
+import { goalPercent, goalTitleMaxLength, type GoalFormErrors, type GoalFormValues, type GoalProgress } from '../donations/goal.ts';
 import type { Payment } from '../donations/payment-ledger.ts';
 import { reachesAlertThreshold } from '../donations/payment-status.ts';
 import { formatMoneyForDisplay } from '../money.ts';
 import { html, type SafeHtml } from './html.ts';
-import { layout, panel, renderField } from './pages.ts';
+import { errorAttributes, layout, panel, renderField } from './pages.ts';
 
 export function renderLoginPage(model: { error?: string } = {}): SafeHtml {
   return layout(
@@ -29,6 +30,70 @@ export function renderLoginPage(model: { error?: string } = {}): SafeHtml {
   );
 }
 
+export type GoalPageModel = {
+  /** The goal now on the overlay, or `null`. */
+  readonly goal: GoalProgress | null;
+  readonly currencies: readonly string[];
+  readonly values: GoalFormValues;
+  readonly errors?: GoalFormErrors;
+};
+
+export function renderGoalPage(model: GoalPageModel): SafeHtml {
+  const { goal, values } = model;
+  const errors = model.errors ?? {};
+  return layout(
+    'Donation goal',
+    panel(html`
+      <h1 class="panel__heading">Donation goal</h1>
+      <p class="muted">${goal === null ? 'No goal is set.' : describeGoal(goal)}</p>
+      <form class="form" method="post" action="/admin/goal" novalidate>
+        ${renderField({
+          id: 'title',
+          label: 'Title',
+          error: errors.title,
+          hint: `Shown on stream. Up to ${goalTitleMaxLength} characters.`,
+          control: html`<input class="input" id="title" name="title" value="${values.title}"${errorAttributes('title', errors.title)}>`,
+        })}
+        ${renderField({
+          id: 'target',
+          label: 'Amount to reach',
+          error: errors.target,
+          control: html`<input class="input" id="target" name="target" inputmode="decimal" autocomplete="off" value="${values.target}"${errorAttributes('target', errors.target)}>`,
+        })}
+        ${renderField({
+          id: 'currency',
+          label: 'Currency',
+          error: errors.currency,
+          hint: 'Only donations in this currency count.',
+          control: html`<select class="input" id="currency" name="currency"${errorAttributes('currency', errors.currency)}>
+            ${model.currencies.map(
+              (currency) => html`<option value="${currency}"${currency === values.currency && html` selected`}>${currency.toUpperCase()}</option>`,
+            )}
+          </select>`,
+        })}
+        ${renderField({
+          id: 'startsOn',
+          label: 'Start date',
+          error: errors.startsOn,
+          hint: 'Donations paid on or after this day count. Days begin at midnight UTC.',
+          control: html`<input class="input" id="startsOn" name="startsOn" type="date" value="${values.startsOn}"${errorAttributes('startsOn', errors.startsOn)}>`,
+        })}
+        <button class="button" type="submit">Save goal</button>
+      </form>
+      ${goal !== null &&
+      html`<form method="post" action="/admin/goal/remove">
+        <p class="panel__footer"><button class="button button--ghost button--small" type="submit">Remove goal</button></p>
+      </form>`}
+      <p class="panel__footer"><a class="link" href="/admin">Back to donations</a></p>
+    `),
+  );
+}
+
+function describeGoal(goal: GoalProgress): string {
+  const money = (minorUnits: number) => formatMoneyForDisplay(minorUnits, goal.currency);
+  return `${goal.title}: ${money(goal.raisedMinor)} of ${money(goal.targetMinor)} (${goalPercent(goal)}%) since ${goal.startsOn}.`;
+}
+
 export type AdminDashboardModel = {
   readonly donations: readonly Donation[];
   /** By donation id. */
@@ -36,9 +101,13 @@ export type AdminDashboardModel = {
   /** Cursor for the next page, or `null` on the last page. */
   readonly nextBeforeId: number | null;
   readonly showUnpaid: boolean;
+  /** The donation goal, or `null` when none is set. */
+  readonly goal: GoalProgress | null;
   readonly overlayUrl: string;
   /** OBS Browser Source for the on-stream table of biggest donations. */
   readonly boardUrl: string;
+  /** OBS Browser Source for the donation goal. */
+  readonly goalUrl: string;
   /** OBS Browser Sources for on-stream chat and the viewer count. */
   readonly chatUrl: string;
   readonly viewersUrl: string;
@@ -146,6 +215,8 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
         <dd><code>${model.overlayUrl}</code></dd>
         <dt>OBS top-donations table</dt>
         <dd><code>${model.boardUrl}</code></dd>
+        <dt>OBS donation goal</dt>
+        <dd><code>${model.goalUrl}</code></dd>
         <dt>OBS chat</dt>
         <dd><code>${model.chatUrl}</code></dd>
         <dt>OBS viewer count</dt>
@@ -156,6 +227,11 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
         <dd><a class="link" href="${model.testAlertUrl}">Open the test-alert page</a></dd>
       </dl>
       <p class="footnote">These links contain your overlay token. Keep them off stream.</p>
+      <section class="admin-platform" aria-label="Donation goal">
+        <h2 class="panel__title">Donation goal</h2>
+        <p class="muted">${model.goal === null ? 'No goal is set.' : describeGoal(model.goal)}</p>
+        <p><a class="button button--small" href="/admin/goal">${model.goal === null ? 'Set a goal' : 'Change goal'}</a></p>
+      </section>
       <section class="admin-platform" aria-label="Twitch">
         <h2 class="panel__title">Twitch alerts</h2>
         ${renderPlatformStatus(platformSections.twitch, model.twitch)}
@@ -170,6 +246,7 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
           ? html`<a class="tabs__tab" href="/admin">Paid only</a><span class="tabs__tab tabs__tab--current" aria-current="page">All, including unpaid</span>`
           : html`<span class="tabs__tab tabs__tab--current" aria-current="page">Paid only</span><a class="tabs__tab" href="/admin?all=1">All, including unpaid</a>`}
       </nav>
+      <p><a class="link" href="/admin/donations.csv">Download every donation as a CSV file</a></p>
       ${model.donations.length === 0
         ? html`<p class="empty-state">${model.showUnpaid ? 'No donations yet.' : 'No paid donations yet. Unpaid checkouts are under "All".'}</p>`
         : html`<ul class="donation-list">${model.donations.map((donation) => renderDonationItem(donation, model.payments.get(donation.id) ?? []))}</ul>`}
