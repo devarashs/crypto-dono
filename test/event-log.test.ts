@@ -26,6 +26,26 @@ describe('event log', () => {
     expect(log.recent(10)).toHaveLength(1);
   });
 
+  it('lists alerts still to be shown, oldest first, until they are', () => {
+    const follow = (name: string) => ({ platform: 'twitch', kind: 'follow', actorName: name }) as const;
+    log.record(follow('too-old'), 'a', true);
+    clock = new Date('2026-10-13T12:30:00.000Z');
+    log.record(follow('first'), 'b', true);
+    log.record(follow('alert-off'), 'c');
+    log.record(follow('second'), 'd', true);
+    const pending = () => log.listPendingAlerts('2026-10-13T12:10:00.000Z').map((event) => event.actorName);
+    expect(pending()).toEqual(['first', 'second']);
+
+    log.markAlertShown('b');
+    log.markAlertShown('b');
+    log.markAlertShown('not-an-event');
+    expect(pending()).toEqual(['second']);
+    // A late duplicate of a shown event does not bring it back.
+    log.record(follow('first'), 'b', true);
+    expect(pending()).toEqual(['second']);
+    expect(log.recent(10)).toHaveLength(4);
+  });
+
   it('forgets events older than 30 days, and respects the limit', () => {
     log.record({ platform: 'twitch', kind: 'follow', actorName: 'old' }, 'a');
     clock = new Date('2026-11-13T12:00:00.001Z');

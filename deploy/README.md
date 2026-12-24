@@ -16,7 +16,8 @@ headroom for image builds, and a nightly database backup.
   **HTTP (80)** and **HTTPS (443)**. Nothing else; port 3000 stays closed.
 - **DNS.** An **A record** for your subdomain (e.g. `dono.example.com`)
   pointing at the static IP. On Cloudflare, set it to **DNS only** (grey cloud)
-  until Caddy has its certificate; you can turn the proxy on afterwards.
+  until Caddy has its certificate. To turn the proxy on afterwards, first follow
+  [Cloudflare's proxy in front](#cloudflares-proxy-in-front-optional).
 - **Lightsail snapshots.** Instance → Snapshots → enable automatic snapshots.
   The nightly backup below lives on the same disk; snapshots protect against
   losing the whole instance.
@@ -110,13 +111,47 @@ are deleted.
 - **OBS**: Browser Source URL `https://dono.example.com/overlay/<OVERLAY_TOKEN>`.
 - Send a test alert from `https://dono.example.com/overlay/<OVERLAY_TOKEN>/test`.
 
+## Cloudflare's proxy in front (optional)
+
+With the orange cloud on, visitors reach Caddy through Cloudflare. Caddy then has
+to be told to take the visitor's address from Cloudflare, or everyone behind the
+same Cloudflare server shares one rate limit. In `deploy/Caddyfile`, add this to
+the block at the top, next to `log`, with every range from
+<https://www.cloudflare.com/ips/>:
+
+```
+	servers {
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 # ...and the rest
+		trusted_proxies_strict
+	}
+```
+
+and this inside `reverse_proxy`, so the app receives that one address:
+
+```
+		header_up X-Forwarded-For {client_ip}
+```
+
+Leave `TRUST_PROXY` empty: the app still only talks to Caddy.
+
+Commit the change to the repository and deploy it, rather than editing the file on
+the server: a deploy that rolls back runs `git reset --hard`, which erases edits
+made there. Then restart Caddy, which reads the file only when it starts:
+
+```bash
+docker compose restart caddy
+```
+
 ## Automatic deploys from GitHub (optional)
 
 Every push to `main` that passes CI can deploy itself. The `deploy` job in
 `.github/workflows/ci.yml` SSHes in and runs `deploy/update.sh`, which backs up
-the database, fast-forwards, rebuilds, waits for the health check, and rolls
-back to the previous commit if the new version does not come up. A failed
-deploy or rollback shows as a red run on GitHub.
+the database, fast-forwards, rebuilds on current base images, waits for the
+health check, and rolls back to the previous commit if the new version does not
+come up. A failed deploy or rollback shows as a red run on GitHub.
+
+Dependabot (`.github/dependabot.yml`) opens weekly pull requests for npm
+packages, base images and workflow actions. Merging one deploys it.
 
 One-time setup:
 
@@ -131,12 +166,14 @@ One-time setup:
    the client asks for, the server runs the update script.
 3. In the GitHub repository, Settings → Secrets and variables → Actions:
    - secret `DEPLOY_SSH_KEY`: the contents of `deploy_key` (the private half);
-   - variable `DEPLOY_KNOWN_HOSTS`: the output of
+   - secret `DEPLOY_KNOWN_HOSTS`: the output of
      `ssh-keyscan -t ed25519 <server-ip>`. Compare its fingerprint
      (`ssh-keygen -lf`) with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
      on the server before trusting it;
-   - variable `DEPLOY_HOST`: the server's IP or hostname. Set this last: the job
-     stays off until it exists.
+   - secret `DEPLOY_HOST`: the server's IP or hostname. As secrets, both are
+     masked in the run's log, which is public in a public repository;
+   - variable `DEPLOY_ENABLED`: `true`. Set this last: the job stays off until
+     it exists.
 4. Delete `deploy_key` from your machine.
 
 To deploy by hand instead, or to retry: `sh deploy/update.sh` on the server.
@@ -146,7 +183,8 @@ To deploy by hand instead, or to retry: `sh deploy/update.sh` on the server.
 ```bash
 cd ~/crypto-dono
 git pull                # or copy the new code over
-docker compose up -d --build
+docker compose pull --ignore-buildable && docker compose build --pull
+docker compose up -d
 ```
 
 Database migrations run automatically on start. Take a backup first
@@ -159,4 +197,6 @@ Database migrations run automatically on start. Take a backup first
 | Browser cannot connect | Lightsail firewall has 80 and 443 open; DNS points at the static IP (`dig +short dono.example.com`) |
 | Certificate errors | `docker compose logs caddy`. With Cloudflare, the record must be DNS only (grey) while the first certificate is issued |
 | Service exits on start | `docker compose logs crypto-dono` lists every invalid `.env` setting |
+| An automatic deploy failed | The logs from that moment: `~/crypto-dono-failed-deploy-<time>.log` on the server |
+| A paid donation is missing | `docker compose logs crypto-dono \| grep -i -e payment -e IPN`. Checks with NOWPayments that fail are logged as "Could not check payments". If NOWPayments shows a payment that `/admin?all=1` does not count ("Checkout not started", or "Waiting for payment" or "Expired" after a change of coin), its webhook never arrived: resend it from the NOWPayments dashboard |
 | Everything is slow | `free -h`: swap should exist; if it is always full, move to the 1 GB plan |

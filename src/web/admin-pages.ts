@@ -3,6 +3,8 @@
  * Server-rendered forms with no client JavaScript, like the public pages.
  */
 import type { Donation } from '../donations/donation-repository.ts';
+import type { Payment } from '../donations/payment-ledger.ts';
+import { reachesAlertThreshold } from '../donations/payment-status.ts';
 import { formatMoneyForDisplay } from '../money.ts';
 import { html, type SafeHtml } from './html.ts';
 import { layout, panel, renderField } from './pages.ts';
@@ -29,6 +31,8 @@ export function renderLoginPage(model: { error?: string } = {}): SafeHtml {
 
 export type AdminDashboardModel = {
   readonly donations: readonly Donation[];
+  /** By donation id. */
+  readonly payments: ReadonlyMap<number, readonly Payment[]>;
   /** Cursor for the next page, or `null` on the last page. */
   readonly nextBeforeId: number | null;
   readonly showUnpaid: boolean;
@@ -43,8 +47,37 @@ export type AdminDashboardModel = {
   readonly testAlertUrl: string;
   readonly twitch: PlatformStatus;
   readonly kick: PlatformStatus;
+  /** Follows, subs, ... that no overlay has shown yet, oldest first. */
+  readonly waitingEvents: readonly WaitingEvent[];
+  /** Offers "Skip all" even with none listed. */
+  readonly canSkipUnlistedEvents: boolean;
   readonly notice?: string;
 };
+
+export type WaitingEvent = { readonly id: string; readonly text: string };
+
+/** A raid can leave hundreds; the rest are counted. */
+const listedWaitingEvents = 10;
+
+function renderWaitingEvents(events: readonly WaitingEvent[], canSkipUnlisted: boolean): SafeHtml {
+  const unlisted = events.length - listedWaitingEvents;
+  return html`<section class="admin-platform" aria-label="Waiting events">
+        <h2 class="panel__title">Waiting events</h2>
+        ${events.length === 0
+          ? html`<p class="muted">No events are waiting.</p>`
+          : html`<p class="muted">Not shown on stream yet. New donations go before these.</p>`}
+        ${events.slice(0, listedWaitingEvents).map(
+          (event) => html`<form method="post" action="/admin/events/${encodeURIComponent(event.id)}/skip">
+          ${event.text} <button class="button button--ghost button--small" type="submit">Skip</button>
+        </form>`,
+        )}
+        ${unlisted > 0 && html`<p class="muted">and ${unlisted} more</p>`}
+        ${(events.length > 0 || canSkipUnlisted) &&
+        html`<form method="post" action="/admin/events/skip-all">
+          <button class="button button--ghost button--small" type="submit">Skip all waiting events</button>
+        </form>`}
+      </section>`;
+}
 
 export type PlatformStatus =
   | { readonly state: 'not-configured' }
@@ -101,7 +134,10 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
         <h1 class="panel__heading">Donations</h1>
         <a class="button button--small" href="/admin/live">Open live dashboard</a>
         <form method="post" action="/admin/logout">
-          <button class="button button--ghost" type="submit">Sign out</button>
+          <button class="button button--ghost button--small" type="submit">Sign out</button>
+        </form>
+        <form method="post" action="/admin/logout-everywhere">
+          <button class="button button--ghost button--small" type="submit">Sign out everywhere</button>
         </form>
       </div>
       ${model.notice !== undefined && html`<p class="notice" role="status">${model.notice}</p>`}
@@ -128,6 +164,7 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
         <h2 class="panel__title">Kick alerts</h2>
         ${renderPlatformStatus(platformSections.kick, model.kick)}
       </section>
+      ${renderWaitingEvents(model.waitingEvents, model.canSkipUnlistedEvents)}
       <nav class="tabs" aria-label="Filter donations">
         ${model.showUnpaid
           ? html`<a class="tabs__tab" href="/admin">Paid only</a><span class="tabs__tab tabs__tab--current" aria-current="page">All, including unpaid</span>`
@@ -135,7 +172,7 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
       </nav>
       ${model.donations.length === 0
         ? html`<p class="empty-state">${model.showUnpaid ? 'No donations yet.' : 'No paid donations yet. Unpaid checkouts are under "All".'}</p>`
-        : html`<ul class="donation-list">${model.donations.map(renderDonationItem)}</ul>`}
+        : html`<ul class="donation-list">${model.donations.map((donation) => renderDonationItem(donation, model.payments.get(donation.id) ?? []))}</ul>`}
       ${model.nextBeforeId !== null &&
       html`<p class="pagination"><a class="link" href="/admin?before=${model.nextBeforeId}${filterQuery}">Older donations</a></p>`}
     `),
@@ -143,22 +180,33 @@ export function renderAdminDashboard(model: AdminDashboardModel): SafeHtml {
   );
 }
 
-function renderDonationItem(donation: Donation): SafeHtml {
+function renderDonationItem(donation: Donation, payments: readonly Payment[]): SafeHtml {
   const alertState =
-    donation.alertTriggeredAt === null ? 'No alert' : donation.alertShownAt === null ? 'Alert pending' : 'Alert shown';
+    donation.alertTriggeredAt === null
+      ? 'No alert'
+      : donation.recovery === 'credited'
+        ? 'Found by a status check, too late to alert'
+        : `${donation.recovery === 'alerted' ? 'Found by a status check · ' : ''}${donation.alertShownAt === null ? 'Alert pending' : 'Alert shown'}`;
   return html`<li class="donation-item">
     <div class="donation-item__header">
       <strong class="donation-item__name">${donation.donorName}</strong>
-      <span class="amount">${formatMoneyForDisplay(donation.amountMinor, donation.currency)}</span>
+      <span class="amount">${formatMoneyForDisplay(donation.creditedMinor || donation.amountMinor, donation.currency)}</span>
     </div>
     ${donation.message !== '' && html`<p class="donation-item__message">${donation.message}</p>`}
     <p class="donation-item__meta">
       <time datetime="${donation.createdAt}">${formatTimestamp(donation.createdAt)}</time>
-      · ${describeStatus(donation)}${donation.payCurrency !== null && html` · ${donation.payCurrency.toUpperCase()}`}
+      · ${describeStatus(donation)}${describeShortfall(donation)}${donation.payCurrency !== null && html` · ${donation.payCurrency.toUpperCase()}`}
       · ${alertState}${!donation.showOnLeaderboard && html` · Hidden from leaderboard`}${donation.sound !== null &&
       html` · Sound: ${donation.sound.name}`}
     </p>
+    ${(payments.length > 1 || payments.some(isRepeatDeposit)) && payments.map(renderPayment)}
+    ${payments.some(isRepeatDeposit) &&
+    html`<p class="donation-item__meta">A repeat deposit is money sent again to an earlier payment's address, and it is yours.
+      This service cannot credit it, so it stays off the boards. To thank the donor on stream, send an alert from the
+      test-alert page.</p>`}
     ${donation.alertTriggeredAt !== null &&
+    donation.creditedMinor !== null &&
+    donation.creditedMinor > 0 &&
     html`<div class="donation-item__actions">
       <form method="post" action="/admin/donations/${donation.publicId}/replay">
         <button class="button button--ghost button--small" type="submit">Replay alert</button>
@@ -169,6 +217,20 @@ function renderDonationItem(donation: Donation): SafeHtml {
       </form>`}
     </div>`}
   </li>`;
+}
+
+function isRepeatDeposit(payment: Payment): boolean {
+  return payment.parentPaymentId !== null;
+}
+
+/** Shown when there are several, so the streamer can match them with NOWPayments' history. */
+function renderPayment(payment: Payment): SafeHtml {
+  const coin = payment.payCurrency?.toUpperCase() ?? '';
+  return html`<p class="donation-item__meta">
+      ${isRepeatDeposit(payment) ? 'Repeat deposit, not credited: payment' : 'Payment'}
+      ${payment.paymentId} · ${statusLabels[payment.status]}${payment.actuallyPaid !== null &&
+      html` · ${payment.actuallyPaid} ${coin} received`}
+    </p>`;
 }
 
 const statusLabels: Readonly<Record<Donation['status'], string>> = {
@@ -186,6 +248,13 @@ const statusLabels: Readonly<Record<Donation['status'], string>> = {
 
 function describeStatus(donation: Donation): string {
   return statusLabels[donation.status];
+}
+
+/** Says so when the amount shown is not what was asked for, or was never confirmed. */
+function describeShortfall(donation: Donation): string {
+  if (!donation.creditedMinor) return reachesAlertThreshold(donation.status, 'confirmed') ? ' · Received amount not reported' : '';
+  if (donation.creditedMinor === donation.amountMinor) return '';
+  return ` · Asked for ${formatMoneyForDisplay(donation.amountMinor, donation.currency)}`;
 }
 
 /** UTC, because the server cannot know the viewer's time zone without client script. */

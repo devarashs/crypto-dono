@@ -3,6 +3,7 @@
  * a live payment webhook, a replay to a reconnecting overlay, a test alert, and
  * speech rebuilt after a restart.
  */
+import { paidInFull } from './support/payments.ts';
 import { createInMemoryStore } from './support/in-memory-store.ts';
 import { createHmac } from 'node:crypto';
 import { get as httpGet } from 'node:http';
@@ -79,7 +80,8 @@ describe('message filters, end to end', () => {
   }
 
   async function payViaWebhook(publicId: string) {
-    const payload = { payment_id: 1, payment_status: 'finished', order_id: publicId, invoice_id: null };
+    const amounts = { price_amount: donations.findByPublicId(publicId)!.amountMinor / 100, price_currency: 'usd', pay_amount: 1, actually_paid: 1 };
+    const payload = { payment_id: `payment-${publicId}`, payment_status: 'finished', order_id: publicId, invoice_id: null, ...amounts };
     const signature = createHmac('sha512', ipnSecret).update(JSON.stringify(sortObject(payload))).digest('hex');
     const response = await app.inject({
       method: 'POST',
@@ -117,7 +119,7 @@ describe('message filters, end to end', () => {
     const id = storedDonation('Mia', 'hello', 400);
     donations.applyPaymentUpdate(
       id,
-      { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+      { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
       'confirmed',
     );
     const response = await app.inject({ method: 'GET', url: `/overlay/${token}/alerts/${id}/speech` });
@@ -129,7 +131,7 @@ describe('message filters, end to end', () => {
     const id = storedDonation('Ann', 'darn good', 1000);
     donations.applyPaymentUpdate(
       id,
-      { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1' },
+      { status: 'finished', paymentId: 'p', invoiceId: null, payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
       'confirmed',
     );
     await app.listen({ host: '127.0.0.1', port: 0 });

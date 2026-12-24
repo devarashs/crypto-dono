@@ -12,19 +12,22 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The overlay in a real browser. OBS's Browser Source is Chromium too.
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:browser
 
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the service image
         run: docker build -t crypto-dono:ci .
       - name: Refuses to start without configuration
@@ -45,29 +48,94 @@ jobs:
           done
           docker logs ci
           exit 1
-      - name: Build the optional Piper image
-        run: docker build -t crypto-dono-piper:ci piper
+      # The same commands as deploy/update.sh, so a base image that is missing or
+      # does not build is caught here. Includes Caddy and the optional Piper.
+      - name: Fetch and build every production image
+        env:
+          COMPOSE_FILE: docker-compose.yml:deploy/compose.production.yml
+          COMPOSE_PROFILES: tts
+          DOMAIN: example.com
+        run: |
+          touch .env
+          docker compose pull --ignore-buildable
+          docker compose build --pull
+      # Runs deploy/update.sh for real, from a version on an older Caddy to this
+      # one, against a throwaway copy of the repository.
+      - name: Deploy an update
+        env:
+          COMPOSE_FILE: docker-compose.yml:deploy/compose.production.yml
+          DOMAIN: localhost
+        run: |
+          export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.com GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com
+          server="$RUNNER_TEMP/crypto-dono"
+          mkdir "$server"
+          git archive HEAD | tar -x -C "$server"
+          cd "$server"
+          printf '%s\n' PUBLIC_BASE_URL=https://localhost NOWPAYMENTS_API_KEY=ci NOWPAYMENTS_IPN_SECRET=ci \
+            OVERLAY_TOKEN=ci-overlay-token-0123456789abcdef > .env
+          git init -q -b main
+          sed -i 's/caddy:[0-9.]*-alpine/caddy:2.11.8-alpine/' deploy/compose.production.yml
+          git add -A && git commit -qm "The version before"
+          docker compose up -d --build
+          docker pull -q hello-world
+
+          cp "$GITHUB_WORKSPACE/deploy/compose.production.yml" deploy/compose.production.yml
+          echo '# changed' >> deploy/Caddyfile
+          git commit -qam "The version to deploy"
+          git clone -q --bare . "$RUNNER_TEMP/origin.git"
+          git remote add origin "$RUNNER_TEMP/origin.git"
+          git reset -q --hard HEAD~1
+          sh deploy/update.sh
+
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          docker compose exec -T caddy grep -qx '# changed' /etc/caddy/Caddyfile
+          curl -fsSk https://localhost/healthz
+          docker image inspect hello-world > /dev/null
+          if docker image inspect caddy:2.11.8-alpine > /dev/null 2>&1; then
+            echo "the replaced Caddy image is still there" && exit 1
+          fi
+
+          # A bad version is rolled back, and the site keeps working.
+          deployed="$(git rev-parse HEAD)"
+          expect_rollback() {
+            git commit -qam "$1"
+            git push -qf origin main
+            git reset -q --hard "$deployed"
+            if sh deploy/update.sh > update.log 2>&1; then
+              cat update.log && echo "expected the deploy to fail" && exit 1
+            fi
+            cat update.log
+            test "$(git rev-parse HEAD)" = "$deployed"
+            curl -fsSk --retry 5 --retry-connrefused https://localhost/healthz
+          }
+          echo 'RUN false' >> Dockerfile
+          expect_rollback "A version that does not build"
+
+          # Caught before Caddy restarts, not by waiting for it to come back.
+          echo 'not a Caddyfile {' >> deploy/Caddyfile
+          expect_rollback "A version with a broken Caddyfile"
+          grep "The new Caddyfile is not valid" update.log
 
   # Deploys main to the server once both checks pass. Configured per repository:
-  #   variables: DEPLOY_HOST (server address), DEPLOY_KNOWN_HOSTS (its SSH host key)
-  #   secret:    DEPLOY_SSH_KEY (private key; the server only lets it run deploy/update.sh)
+  #   variable: DEPLOY_ENABLED ("true" turns this job on)
+  #   secrets:  DEPLOY_HOST (server address), DEPLOY_KNOWN_HOSTS (its SSH host key),
+  #             DEPLOY_SSH_KEY (private key; the server only lets it run deploy/update.sh)
+  # DEPLOY_HOST and DEPLOY_KNOWN_HOSTS used to be variables, which still work.
   # Forks and unconfigured copies skip this job instead of failing.
   deploy:
     needs: [test, docker]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.DEPLOY_ENABLED == 'true' || vars.DEPLOY_HOST != '')
     runs-on: ubuntu-latest
     # Two quick pushes queue up rather than deploying over each other.
     concurrency:
       group: deploy-production
       cancel-in-progress: false
-    environment:
-      name: production
-      url: https://dono.devarash.icu
+    environment: production
     steps:
       - name: Deploy over SSH
         env:
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
-          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS || vars.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
           install -m 700 -d ~/.ssh

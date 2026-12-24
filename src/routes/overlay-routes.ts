@@ -27,6 +27,7 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AlertHub, OverlayAlert } from '../alerts/alert-hub.ts';
+import type { PendingAlerts } from '../alerts/pending-alerts.ts';
 import { createBannedWordFilter } from '../alerts/banned-words.ts';
 import { donationToAlertSource, type AlertPresenter, type PresentedAlert } from '../alerts/alert-presenter.ts';
 import type { Config } from '../config.ts';
@@ -54,9 +55,6 @@ const boardSize = 10;
 /** How often the on-stream table re-reads its data. New donations are rare; this is plenty. */
 const boardRefreshMs = 15_000;
 
-/** Pending alerts older than this are not replayed, so a long-closed OBS does not flood the stream. */
-export const alertReplayWindowMs = 24 * 60 * 60 * 1000;
-
 /**
  * Comment line sent periodically on the event stream. Cloudflare and most
  * proxies close a response that is silent for about 100 seconds.
@@ -66,6 +64,8 @@ const heartbeatIntervalMs = 15_000;
 export type OverlayRouteDependencies = {
   readonly config: Config;
   readonly donations: DonationRepository;
+  /** Alerts of every kind that no overlay has shown yet. */
+  readonly pendingAlerts: PendingAlerts;
   readonly alertHub: AlertHub;
   /** Applies the streamer's filters; the only way alerts are built. */
   readonly presentAlert: AlertPresenter;
@@ -93,7 +93,7 @@ const overlayContentSecurityPolicy =
 type TokenParams = { token: string };
 
 export function registerOverlayRoutes(app: FastifyInstance, dependencies: OverlayRouteDependencies): void {
-  const { config, donations, alertHub, presentAlert, publishAlert, publishEvent, prepareSpeech, alertSpeech, leaderboard } =
+  const { config, donations, pendingAlerts, alertHub, presentAlert, publishAlert, publishEvent, prepareSpeech, alertSpeech, leaderboard } =
     dependencies;
   const bannedWords = createBannedWordFilter(config.filters.bannedWords);
   const now = dependencies.now ?? (() => new Date());
@@ -223,7 +223,7 @@ export function registerOverlayRoutes(app: FastifyInstance, dependencies: Overla
   app.post<{ Params: TokenParams & { id: string } }>('/overlay/:token/alerts/:id/shown', async (request, reply) => {
     // Unknown or already-acknowledged ids are fine: several overlays (preview and
     // program in OBS) can show the same alert and each acknowledges it.
-    donations.markAlertShown(request.params.id);
+    pendingAlerts.markShown(request.params.id);
     return reply.code(204).send();
   });
 
@@ -406,10 +406,10 @@ export function registerOverlayRoutes(app: FastifyInstance, dependencies: Overla
     const unsubscribeSkips = alertHub.subscribeToSkips((alertId) => {
       response.write(`event: skip\ndata: ${JSON.stringify({ id: alertId })}\n\n`);
     });
-    const replayCutoff = new Date(now().getTime() - alertReplayWindowMs).toISOString();
-    for (const donation of donations.listPendingAlerts(replayCutoff)) {
-      send(presentAlert(donationToAlertSource(donation)).alert);
-    }
+    const unsubscribeEventSkips = alertHub.subscribeToEventSkips(() => {
+      response.write('event: skip-events\ndata: {}\n\n');
+    });
+    for (const alert of pendingAlerts.list(now())) send(alert);
 
     const heartbeat = setInterval(() => response.write(': heartbeat\n\n'), heartbeatIntervalMs);
     request.log.info({ subscribers: alertHub.subscriberCount }, 'Overlay connected');
@@ -418,6 +418,7 @@ export function registerOverlayRoutes(app: FastifyInstance, dependencies: Overla
       clearInterval(heartbeat);
       unsubscribe();
       unsubscribeSkips();
+      unsubscribeEventSkips();
       request.log.info({ subscribers: alertHub.subscriberCount }, 'Overlay disconnected');
     });
   }

@@ -109,6 +109,18 @@ OBS is not loading the overlay URL.
 **Keep the overlay URL private.** It contains the token, and anyone with it can
 watch your alert feed or send test alerts. Do not show it on stream.
 
+### Alerts while OBS is closed
+
+Alerts that arrive while no overlay is connected, because OBS is closed or
+restarting, wait and show once when it is back. Donations go first, then the rest,
+each in the order they came; a new donation also goes before events that are still
+waiting for their turn. The admin page lists waiting events and can skip one or all
+of them.
+
+Donations wait up to a day. Follows, subs, bits, Kicks and raids wait up to an hour,
+so a night of follows does not flood the start of your next stream. Change this
+with `DONATION_REPLAY_MINUTES` and `EVENT_REPLAY_MINUTES`.
+
 ## Customising alerts
 
 Put your own files in the `custom/` folder and name them in `.env`:
@@ -180,8 +192,17 @@ donation history with the original messages, your overlay and test-alert links,
 and lets you **replay** an alert or **skip** one. Skipping also removes it from
 an overlay that is showing it right now.
 
-The admin page is disabled when `ADMIN_PASSWORD` is empty. Restarting the service
-signs you out.
+The admin page is disabled when `ADMIN_PASSWORD` is empty.
+
+You stay signed in across restarts and updates, until one of these:
+
+- 14 days pass without a visit to the admin page, or 90 days since you signed in.
+  A live dashboard left open does not count as a visit, and closes at that point.
+- You click **Sign out**, which ends that browser's session only.
+- You click **Sign out everywhere**, which ends every session on every device and
+  closes any open live dashboard.
+- You change `ADMIN_PASSWORD` and apply it with `docker compose up -d` (or restart
+  `npm start`), which also ends every session.
 
 ## Twitch alerts
 
@@ -249,6 +270,56 @@ TRX, SOL or USDT on TRC20 or BSC confirm much faster, and their minimum payment
 is usually lower too. NOWPayments sets a minimum per coin and its checkout
 enforces it; `DONATION_MIN_AMOUNT` is your own floor on top of that.
 
+### When less arrives than was asked for
+
+A donation counts for the amount received, not the amount typed on the form. The
+alert, the leaderboard, the on-stream tables, `MESSAGE_MIN_AMOUNT` and
+`TTS_MIN_AMOUNT` all use it, and a sound plays only if its price was paid;
+otherwise the payment shows as an ordinary donation. The admin page shows both
+amounts when they differ. Paying more than was asked for counts as the amount
+asked for.
+
+`UNDERPAYMENT_TOLERANCE_PERCENT` (default `5`, from `0` to `20`) is how far short
+a payment may fall and still count in full, so that a network fee taken out on
+the way does not matter.
+
+The received amount comes from NOWPayments' webhook. Until one reports it, the
+donation does not alert or count, and the admin page says so under **All,
+including unpaid**. The same applies to unfinished and partially paid donations
+from before this setting existed: resend their webhook from the NOWPayments
+dashboard to fill in the amount.
+
+Several payments for one donation (the donor switched coins, say) are added up,
+each from the status `ALERT_ON_STATUS` names. One that is refunded, fails or
+expires is left out again. The alert shows once, for the amount received by then;
+the boards follow later payments. The admin page lists the payments when there
+is more than one.
+
+A **repeat deposit**, sent to the address of an earlier payment, is never counted
+automatically, because NOWPayments can report one as finished whatever its size.
+The admin page lists the donation, even if nothing else was paid, with "Repeat
+deposit, not credited" and the payment id. One that names neither a donation nor a
+payment known here only leaves a warning in the log. The same goes for a payment
+that is suddenly reported in **another coin**: it is not applied, and only the log
+says so.
+
+There is no button to credit either of these, and they stay off the boards. The
+money is still yours. What you can do:
+
+- Look the payment id up in NOWPayments' payments history to see what arrived. If
+  it is still waiting there for a decision, settle it there.
+- Thank the donor on stream with an alert from the test-alert page, where you type
+  the name, amount and message yourself. It does not change the leaderboard.
+- Send the money back from your own wallet if it was a mistake.
+
+**Updating from a version without this setting:**
+[deploy/preview-credited-amounts.sql](deploy/preview-credited-amounts.sql) shows,
+without changing anything, how many donations will leave the boards and their
+total. If you go back to the old version and later update again, donations that
+finished in between have no received amount either; resend their webhooks too.
+Going back is safe for the database itself: earlier versions ignore the table of
+payments, and the service catches up on each donation at its next webhook.
+
 ## Deploying
 
 The service needs a public HTTPS address for payment webhooks, and must be
@@ -257,10 +328,42 @@ NOWPayments retries a webhook that fails (how often is set in its dashboard,
 under Instant payment notifications), and you can resend one by hand from the
 dashboard, so an alert can still arrive once the service is back.
 
+The service also asks NOWPayments itself about payments it has heard of but not
+seen finish: a few minutes after the last news at first, then less often, up to
+twice a day, until 14 days after the payment was first seen. This recovers most
+missed webhooks, and money sent after a payment expired, for which NOWPayments
+sends no webhook. It needs no setting beyond `NOWPAYMENTS_API_KEY`.
+
+What it finds always counts. It alerts on stream only if the donation is younger
+than `DONATION_REPLAY_MINUTES` (a day by default); the admin page marks an older
+one "Found by a status check, too late to alert", with a button to show the alert
+anyway.
+
+It cannot recover a payment whose **first** webhook never arrived, because it does
+not know that payment exists. Looking one up needs your NOWPayments password,
+which the service does not ask for. After a long outage, compare the payments
+history in your NOWPayments dashboard with `/admin?all=1`. Look for a payment
+that arrived there while its donation here is not marked paid. It usually says
+"Checkout not started", but if the donor switched coins and only the first coin's
+webhook arrived, it says "Waiting for payment" or "Expired". Resend the webhook of
+the payment that arrived from the dashboard.
+
 **Run it behind a reverse proxy or tunnel, never with its port open directly to
-the internet.** The service trusts the `X-Forwarded-For` and `X-Forwarded-Proto`
-headers that a proxy sets. Exposed directly, a visitor could forge them to get
-around the rate limits.
+the internet.** Docker Compose publishes the port to this machine only; keep it
+that way, because a visitor who arrives through Docker's own network looks like a
+trusted proxy and could get around the rate limits.
+
+The proxy also provides HTTPS, and tells the service each visitor's address, which
+the rate limits count by. `TRUST_PROXY` says which proxies to believe:
+
+| Setup | `TRUST_PROXY` |
+| --- | --- |
+| Caddy from [deploy/](deploy/README.md), or a Cloudflare Tunnel on the same machine or Docker network | leave empty |
+| A proxy with a public or shared (`100.64.0.0/10`) address, as on some platforms | its address or range |
+| No proxy, such as `npm start` on a private network | `off` |
+
+If the setting misses your proxy, all visitors share one rate limit and the admin
+cookie is not marked Secure. The service logs the list when it starts.
 
 ### Your streaming PC, with a Cloudflare Tunnel
 
@@ -288,8 +391,9 @@ HTTPS, a swap file so 512 MB is enough, and a nightly database backup.
 ### A platform (Railway, Fly.io, Render, ...)
 
 Deploy the `Dockerfile`, set the variables from `.env.example` in the platform's
-settings, and attach a **persistent volume at `/app/data`**. Without it, your
-donation history is lost on every deploy.
+settings, and attach a **persistent volume at `/app/data`**. Without the volume,
+your donation history is lost on every deploy. If the platform's proxy does not
+connect from a private address, set `TRUST_PROXY` to its range.
 
 ## Backups
 
@@ -305,9 +409,13 @@ docker compose cp crypto-dono:/app/data ./backup
 ```bash
 npm ci
 npm test           # unit and integration tests
+npm run test:browser   # the overlay in a real browser, about a minute
 npm run typecheck
 npm run dev        # restarts on file changes
 ```
+
+The browser tests need a browser once: `npx playwright install chromium`, or set
+`BROWSER_CHANNEL` to `chrome` or `msedge` to use one you have.
 
 Node 24 or newer. TypeScript runs directly through Node's type stripping, so
 the sources stick to syntax that can be erased (no enums or namespaces).

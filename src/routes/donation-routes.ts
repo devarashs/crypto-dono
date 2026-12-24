@@ -14,6 +14,7 @@ import type { LeaderboardQueries } from '../donations/leaderboard.ts';
 import { formatMinorUnits, formatMoneyForDisplay } from '../money.ts';
 import type { NowPaymentsClient } from '../nowpayments/nowpayments-client.ts';
 import type { SafeHtml } from '../web/html.ts';
+import { shortDonationId } from '../web/request-log.ts';
 import { renderDonationPage, renderErrorPage, renderThanksPage, type LeaderboardModel } from '../web/pages.ts';
 import { toSocialLinkModels } from '../web/social-links.ts';
 
@@ -24,7 +25,7 @@ export type DonationRouteDependencies = {
   readonly config: Config;
   readonly donations: DonationRepository;
   readonly leaderboard: LeaderboardQueries;
-  readonly nowPayments: NowPaymentsClient;
+  readonly nowPayments: Pick<NowPaymentsClient, 'createInvoice'>;
 };
 
 /** Rows on each leaderboard view. */
@@ -161,7 +162,7 @@ export async function startCheckout(
       cancelUrl: `${config.publicBaseUrl}${options.cancelPath}`,
     });
   } catch (error) {
-    request.log.error({ err: error, donationId: donation.publicId }, 'Creating the NOWPayments invoice failed');
+    request.log.error({ err: error, donationId: shortDonationId(donation.publicId) }, 'Creating the NOWPayments invoice failed');
     return sendHtml(
       reply,
       502,
@@ -173,7 +174,7 @@ export async function startCheckout(
   }
 
   donations.setInvoiceId(donation.publicId, invoice.invoiceId);
-  request.log.info({ donationId: donation.publicId, invoiceId: invoice.invoiceId }, 'Invoice created');
+  request.log.info({ donationId: shortDonationId(donation.publicId), invoiceId: invoice.invoiceId }, 'Invoice created');
   // 303 so the browser follows with a GET and a refresh cannot resubmit the form.
   return reply.redirect(invoice.invoiceUrl, 303);
 }

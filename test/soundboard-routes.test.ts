@@ -196,7 +196,7 @@ describe('soundboard routes', () => {
     const server = build({ NOWPAYMENTS_IPN_SECRET: 'ipn-secret-for-tests' });
     await server.inject(form({ soundId: 'airhorn', donorName: 'NeonRider' }));
     const orderId = invoices[0]!.orderId;
-    const ipn = { payment_id: 77, invoice_id: 'inv-1', order_id: orderId, payment_status: 'confirmed', price_amount: 2.5, price_currency: 'usd', pay_currency: 'ltc', actually_paid: 0.03 };
+    const ipn = { payment_id: 77, invoice_id: 'inv-1', order_id: orderId, payment_status: 'confirmed', price_amount: 2.5, price_currency: 'usd', pay_currency: 'ltc', pay_amount: 0.03, actually_paid: 0.03 };
     const [, canonical] = canonicalForms(ipn)[0]!;
     const response = await server.inject({
       method: 'POST',

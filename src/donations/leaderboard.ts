@@ -1,8 +1,9 @@
 /**
  * Read-only queries for the public leaderboard.
  *
- * A donation counts when it is paid (its alert was triggered), was not later
- * refunded or failed, is in the configured currency, and the donor did not opt
+ * A donation counts for its credited amount, i.e. what was received. It is listed
+ * when it is paid (its alert was triggered), was not later refunded, failed or
+ * expired, is in the configured currency, and the donor did not opt
  * out. Names are grouped by their case-insensitive key. "Anonymous" never
  * appears in any list: it is not one person, and the streamer chose
  * (2026-10-12) that every public list shows named donors only. Anonymous
@@ -43,7 +44,8 @@ export type LeaderboardQueries = ReturnType<typeof createLeaderboardQueries>;
 const listedPaidDonations = `
   show_on_leaderboard = 1
   AND alert_triggered_at IS NOT NULL
-  AND status NOT IN ('refunded', 'failed')
+  AND credited_minor > 0
+  AND status NOT IN ('refunded', 'failed', 'expired')
   AND currency = :currency
   AND donor_name_key <> :anonymousKey
 `;
@@ -56,7 +58,7 @@ const listedPaidDonations = `
 export const topDonorsSql = `
     SELECT
       donor_name_key,
-      SUM(amount_minor) AS total_minor,
+      SUM(credited_minor) AS total_minor,
       COUNT(*) AS donation_count,
       MAX(alert_triggered_at) AS last_donated_at,
       (
@@ -73,7 +75,7 @@ export const topDonorsSql = `
 
 /** Newest first through the donations_recent index. Exported for the plan test. */
 export const recentSql = `
-    SELECT donor_name, amount_minor, alert_triggered_at
+    SELECT donor_name, credited_minor AS amount_minor, alert_triggered_at
     FROM donations
     WHERE ${listedPaidDonations}
     ORDER BY alert_triggered_at DESC
@@ -86,10 +88,10 @@ export const recentSql = `
  * Exported for the plan test.
  */
 export const biggestSql = `
-    SELECT donor_name, amount_minor
+    SELECT donor_name, credited_minor AS amount_minor
     FROM donations
     WHERE ${listedPaidDonations}
-    ORDER BY amount_minor DESC, alert_triggered_at ASC
+    ORDER BY credited_minor DESC, alert_triggered_at ASC
     LIMIT :limit
 `;
 

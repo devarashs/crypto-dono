@@ -26,6 +26,7 @@ import { createSubscriptionHealth } from './platforms/subscription-health.ts';
 import { twitchWebhookPath } from './routes/twitch-webhook-routes.ts';
 import { createKickPublicKeySource } from './kick/kick-public-key.ts';
 import { createNowPaymentsClient } from './nowpayments/nowpayments-client.ts';
+import { shortDonationId } from './web/request-log.ts';
 
 function loadConfigOrExit() {
   try {
@@ -95,6 +96,10 @@ const twitchChat = createTwitchChatClient({
   onRemoval: (removal) => chat.remove(removal),
   log: (message) => app.log.info(message),
 });
+const nowPayments = createNowPaymentsClient({
+  apiKey: config.nowPayments.apiKey,
+  baseUrl: config.nowPayments.baseUrl,
+});
 const app = buildApp(config, {
   dashboardHub,
   streamStatus,
@@ -112,10 +117,8 @@ const app = buildApp(config, {
     },
   }),
   ...(kickApi !== undefined && { kick: { api: kickApi, publicKey: createKickPublicKeySource() } }),
-  nowPayments: createNowPaymentsClient({
-    apiKey: config.nowPayments.apiKey,
-    baseUrl: config.nowPayments.baseUrl,
-  }),
+  nowPayments,
+  paymentStatus: nowPayments,
   // Next to the database, so it lives in the same persistent volume.
   ...(config.adminPassword !== null && {
     adminSessionSecret: loadOrCreateSessionSecret(join(dirname(config.databasePath), 'session-secret')),
@@ -125,7 +128,7 @@ const app = buildApp(config, {
   ...(config.tts !== null && {
     alertSpeech: createAlertSpeech({
       synthesize: createPiperClient({ baseUrl: config.tts.url }).synthesize,
-      onError: (error, alertId) => app.log.warn({ err: error, alertId }, 'Text-to-speech failed; alert shown without speech'),
+      onError: (error, alertId) => app.log.warn({ err: error, alertId: shortDonationId(alertId) }, 'Text-to-speech failed; alert shown without speech'),
     }),
   }),
 });
@@ -149,6 +152,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 await app.listen({ host: config.host, port: config.port });
 app.log.info(`Public address: ${config.publicBaseUrl}`);
+app.log.info(`Trusted proxies: ${config.trustedProxies.length === 0 ? 'none' : config.trustedProxies.join(', ')}`);
 app.log.info(`Database: ${config.databasePath}`);
 app.log.info(`NOWPayments: ${config.nowPayments.sandbox ? 'sandbox' : 'production'}`);
 app.log.info(`Text-to-speech: ${config.tts === null ? 'off' : config.tts.url}`);

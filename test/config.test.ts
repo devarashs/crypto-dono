@@ -20,11 +20,33 @@ function configErrorFor(environment: Record<string, string | undefined>): Config
 }
 
 describe('loadConfig', () => {
+  describe('TRUST_PROXY', () => {
+    it.each([
+      ['off', []],
+      ['OFF', []],
+      ['', ['loopback', 'linklocal', 'uniquelocal']],
+      ['loopback, 203.0.113.10,100.64.0.0/10', ['loopback', '203.0.113.10', '100.64.0.0/10']],
+      ['2001:db8::/32,::1', ['2001:db8::/32', '::1']],
+    ])('reads "%s"', (value, expected) => {
+      expect(loadConfig({ ...minimalEnvironment, TRUST_PROXY: value }).trustedProxies).toEqual(expected);
+    });
+
+    it.each(['true', '1', 'caddy', '10.0.0.0/0', '10.0.0.0/33', '::/0', '10.0.0.0/8/8', '10.0.0.0/', 'off,loopback'])(
+      'refuses "%s"',
+      (value) => {
+        expect(configErrorFor({ ...minimalEnvironment, TRUST_PROXY: value }).issues).toEqual([
+          expect.stringMatching(/^TRUST_PROXY: .*must be "off"/),
+        ]);
+      },
+    );
+  });
+
   it('applies defaults when only required variables are set', () => {
     expect(loadConfig(minimalEnvironment)).toEqual({
       host: '0.0.0.0',
       port: 3000,
       logLevel: 'info',
+      trustedProxies: ['loopback', 'linklocal', 'uniquelocal'],
       publicBaseUrl: 'https://dono.example.com',
       databasePath: 'data/crypto-dono.sqlite',
       streamerName: '',
@@ -35,6 +57,7 @@ describe('loadConfig', () => {
         sandbox: false,
       },
       alertOnStatus: 'confirmed',
+      underpaymentTolerancePercent: 5,
       overlayToken: 'overlay-token-for-tests-0123456789',
       alert: {
         durationMs: 8000,
@@ -43,6 +66,7 @@ describe('loadConfig', () => {
         sound: { kind: 'chime' },
         imageFileName: null,
       },
+      replay: { donationsMs: 24 * 60 * 60 * 1000, eventsMs: 60 * 60 * 1000 },
       socialLinks: [],
       twitch: null,
       kick: null,
@@ -139,6 +163,12 @@ describe('loadConfig', () => {
 
   it.each(['confirming', 'confirmed', 'finished'])('accepts ALERT_ON_STATUS=%s', (status) => {
     expect(loadConfig({ ...minimalEnvironment, ALERT_ON_STATUS: status }).alertOnStatus).toBe(status);
+  });
+
+  it('accepts a tolerance of 0 to 20 whole percent and nothing else', () => {
+    const load = (value: string) => loadConfig({ ...minimalEnvironment, UNDERPAYMENT_TOLERANCE_PERCENT: value });
+    expect(['', '0', '20'].map((value) => load(value).underpaymentTolerancePercent)).toEqual([5, 0, 20]);
+    for (const value of ['-1', '21', '2.5', 'some']) expect(() => load(value)).toThrow(/UNDERPAYMENT_TOLERANCE_PERCENT/);
   });
 
   it.each(['waiting', 'partially_paid', 'FINISHED', 'done'])('rejects ALERT_ON_STATUS=%s', (status) => {
@@ -349,6 +379,14 @@ describe('loadConfig', () => {
       expect(configErrorFor({ ...minimalEnvironment, EVENT_ALERTS: 'follow,donation' }).issues).toEqual([
         'EVENT_ALERTS: unknown kind "donation". Use follow, sub, gift, cheer, raid, or none',
       ]);
+    });
+
+    it('reads how long alerts wait for an overlay, and 0 for not at all', () => {
+      const read = (donations: string, events: string) =>
+        loadConfig({ ...minimalEnvironment, DONATION_REPLAY_MINUTES: donations, EVENT_REPLAY_MINUTES: events }).replay;
+      expect(read('30', '5')).toEqual({ donationsMs: 1_800_000, eventsMs: 300_000 });
+      expect(read('0', '0')).toEqual({ donationsMs: 0, eventsMs: 0 });
+      expect(configErrorFor({ ...minimalEnvironment, EVENT_REPLAY_MINUTES: '-1' }).issues).toHaveLength(1);
     });
 
     it('reads custom wording and duration', () => {

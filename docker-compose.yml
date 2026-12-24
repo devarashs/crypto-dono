@@ -4,7 +4,10 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "${PORT:-3000}:${PORT:-3000}"
+      # This machine only, which is all a tunnel or a proxy on it needs. Opened
+      # wider, visitors could arrive through Docker's gateway, which looks like a
+      # trusted proxy (TRUST_PROXY in .env.example).
+      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     volumes:
       # A named volume rather than a ./data bind mount: on Linux, Docker creates a
       # missing bind-mount directory owned by root, which the container's

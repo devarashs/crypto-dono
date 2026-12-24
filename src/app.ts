@@ -7,17 +7,20 @@
 import { fileURLToPath } from 'node:url';
 import formBody from '@fastify/formbody';
 import rateLimit from '@fastify/rate-limit';
-import type fastifySession from '@fastify/session';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { AdminSessionStore } from './admin/session-store.ts';
 import type { AlertHub } from './alerts/alert-hub.ts';
 import { randomUUID } from 'node:crypto';
 import { createAlertPresenter, donationToAlertSource, type PresentedAlert } from './alerts/alert-presenter.ts';
 import { createBannedWordFilter } from './alerts/banned-words.ts';
 import { createEventPresenter } from './events/event-presenter.ts';
+import { createPendingAlerts } from './alerts/pending-alerts.ts';
 import type { StreamEvent } from './events/stream-event.ts';
 import type { Config } from './config.ts';
-import type { DonationRepository } from './donations/donation-repository.ts';
+import type { Donation, DonationRepository } from './donations/donation-repository.ts';
+import { createPaymentReconciler } from './donations/payment-reconciler.ts';
+import { createPaymentReportHandler } from './donations/payment-report-handler.ts';
 import type { LeaderboardQueries } from './donations/leaderboard.ts';
 import type { ConnectionStore } from './platforms/connection-store.ts';
 import { registerTwitchWebhookRoutes, twitchWebhookPath } from './routes/twitch-webhook-routes.ts';
@@ -38,6 +41,8 @@ import { registerOverlayRoutes } from './routes/overlay-routes.ts';
 import { registerSoundboardRoutes } from './routes/soundboard-routes.ts';
 import { publicPagePolicy } from './web/content-security-policy.ts';
 import { registerWebhookRoutes } from './routes/webhook-routes.ts';
+import { createRequestSerializer } from './web/request-log.ts';
+import { withoutTrailingSlashes } from './web/trailing-slash.ts';
 import type { AlertSpeech } from './tts/alert-speech.ts';
 import { renderErrorPage } from './web/pages.ts';
 
@@ -62,7 +67,11 @@ export type AppDependencies = {
   readonly subscriptionHealth?: Pick<SubscriptionHealth, 'finding' | 'clear'>;
   /** Present when Kick is configured: its API client and where its signing key comes from. */
   readonly kick?: { readonly api: KickApi; readonly publicKey: KickPublicKeySource };
-  readonly nowPayments: NowPaymentsClient;
+  /** Where log lines go; standard output when absent. */
+  readonly logStream?: { write(line: string): void };
+  readonly nowPayments: Pick<NowPaymentsClient, 'createInvoice'>;
+  /** Where to ask about payments whose callbacks were missed; never asked when absent (tests). */
+  readonly paymentStatus?: Pick<NowPaymentsClient, 'getPayment'>;
   /** Receives each donation's alert once, and fans it out to connected overlays. */
   readonly alertHub: AlertHub;
   /** Speech for alerts; omitted when text-to-speech is not configured. */
@@ -70,7 +79,7 @@ export type AppDependencies = {
   /** Signs admin session cookies; required when ADMIN_PASSWORD is set. */
   readonly adminSessionSecret?: string;
   /** Keeps admin sign-ins across restarts; in memory when absent (tests). */
-  readonly adminSessionStore?: fastifySession.SessionStore;
+  readonly adminSessionStore?: AdminSessionStore;
 };
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
@@ -103,12 +112,17 @@ const securityHeaders = {
  */
 export function buildApp(config: Config, dependencies: AppDependencies): FastifyInstance {
   const app = Fastify({
-    logger: { level: config.logLevel },
+    logger: {
+      level: config.logLevel,
+      serializers: { req: createRequestSerializer(config.overlayToken) },
+      ...(dependencies.logStream !== undefined && { stream: dependencies.logStream }),
+    },
     // Behind a tunnel or reverse proxy the client address arrives in
-    // X-Forwarded-For; trusting it is what makes per-viewer rate limits work.
-    // Exposed directly to the internet without a proxy, a client could spoof it
-    // to dodge the limit, which is why the README recommends a proxy or tunnel.
-    trustProxy: true,
+    // X-Forwarded-For, which per-viewer rate limits need. It is believed only
+    // from the proxies in TRUST_PROXY: the client is the last address in the
+    // header that is not one of them, so anything a visitor puts in front of it
+    // is ignored.
+    trustProxy: config.trustedProxies.length > 0 && [...config.trustedProxies],
     // Generous for a three-field form, small enough to refuse junk early.
     bodyLimit: 16 * 1024,
     // An overlay's event stream never ends by itself, so without this a shutdown
@@ -125,7 +139,7 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
     if (request.method !== 'GET' && request.method !== 'HEAD') return;
     const [path = '', query] = request.url.split('?', 2);
     if (path.length > 1 && path.endsWith('/')) {
-      const trimmed = path.replace(/\/+$/, '') || '/';
+      const trimmed = withoutTrailingSlashes(path);
       // A leading "//" would make the Location a different host.
       if (trimmed.startsWith('//')) return;
       return reply.redirect(query === undefined ? trimmed : `${trimmed}?${query}`, 301);
@@ -135,9 +149,9 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
   app.addHook('onSend', async (_request, reply) => {
     // A route that needs a different policy (the overlay runs a script) sets its
     // own header, which this must not overwrite.
-    const { 'content-security-policy': contentSecurityPolicy, ...otherHeaders } = securityHeaders;
-    if (!reply.hasHeader('content-security-policy')) reply.header('content-security-policy', contentSecurityPolicy);
-    reply.headers(otherHeaders);
+    for (const [name, value] of Object.entries(securityHeaders)) {
+      if (!reply.hasHeader(name)) reply.header(name, value);
+    }
   });
 
   const presentAlert = createAlertPresenter({
@@ -170,16 +184,24 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
   const chat = dependencies.chat ?? createChatBuffer(dashboardHub);
 
   function publishEvent(event: StreamEvent, alertId = `event-${randomUUID()}`): boolean {
+    const alert = presentEvent(event, alertId);
     // Every real event reaches the dashboard, even a kind whose alert is off.
     if (event.platform !== 'test' && dependencies.eventLog !== undefined) {
-      const stored = dependencies.eventLog.record(event, alertId);
+      const stored = dependencies.eventLog.record(event, alertId, alert !== null);
       dashboardHub.publish({ type: 'activity', item: activityFromEvent(stored, config.events.templates) });
     }
-    const alert = presentEvent(event, alertId);
     if (alert === null) return false;
     dependencies.alertHub.publish(alert);
     return true;
   }
+
+  const pendingAlerts = createPendingAlerts({
+    donations: dependencies.donations,
+    ...(dependencies.eventLog !== undefined && { eventLog: dependencies.eventLog }),
+    presentAlert,
+    presentEvent,
+    replay: config.replay,
+  });
 
   function publishAlert(presented: PresentedAlert): void {
     prepareSpeech(presented);
@@ -213,17 +235,34 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
   app.register(async (scope) => {
     registerDonationRoutes(scope, { config, ...dependencies });
   });
-  app.register(async (scope) => {
-    registerWebhookRoutes(scope, {
-      config,
-      donations: dependencies.donations,
-      onDonationAlert: (donation) => {
-        publishAlert(presentAlert(donationToAlertSource(donation)));
-        const item = activityFromDonation(donation);
-        if (item !== null) dashboardHub.publish({ type: 'activity', item });
-      },
-    });
+  /** The one way payments are applied, whether NOWPayments called or was asked. */
+  const handleReport = createPaymentReportHandler({
+    config,
+    donations: dependencies.donations,
+    onDonationAlert: (donation) => {
+      publishAlert(presentAlert(donationToAlertSource(donation)));
+      publishActivity(donation);
+    },
+    onDonationCredited: publishActivity,
   });
+  function publishActivity(donation: Donation): void {
+    const item = activityFromDonation(donation);
+    if (item !== null) dashboardHub.publish({ type: 'activity', item });
+  }
+  app.register(async (scope) => {
+    registerWebhookRoutes(scope, { config, handleReport });
+  });
+  if (dependencies.paymentStatus !== undefined) {
+    const reconciler = createPaymentReconciler({
+      donations: dependencies.donations,
+      client: dependencies.paymentStatus,
+      handleReport,
+      log: app.log,
+    });
+    app.addHook('onListen', async () => reconciler.start());
+    // Before onClose, where the database is closed.
+    app.addHook('preClose', () => reconciler.stop());
+  }
   app.register(async (scope) => {
     registerOverlayRoutes(scope, {
       // Test-page events carry a real platform for their badge, so they are kept
@@ -236,6 +275,7 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
       },
       config,
       donations: dependencies.donations,
+      pendingAlerts,
       alertHub: dependencies.alertHub,
       leaderboard: dependencies.leaderboard,
       presentAlert,
@@ -292,6 +332,7 @@ export function buildApp(config: Config, dependencies: AppDependencies): Fastify
         config: { ...config, adminPassword },
         donations: dependencies.donations,
         alertHub: dependencies.alertHub,
+        pendingAlerts,
         presentAlert,
         publishAlert,
         sessionSecret,

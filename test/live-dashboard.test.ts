@@ -1,8 +1,9 @@
+import { paidInFull } from './support/payments.ts';
 import { createHmac } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAlertHub } from '../src/alerts/alert-hub.ts';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
@@ -45,6 +46,7 @@ describe('live dashboard', () => {
   }
 
   afterEach(async () => {
+    vi.useRealTimers();
     for (const stream of openStreams.splice(0)) stream.destroy();
     await app.close();
   });
@@ -61,7 +63,7 @@ describe('live dashboard', () => {
   }
 
   async function openStream(cookie: string) {
-    await app.listen({ host: '127.0.0.1', port: 0 });
+    if (!app.server.listening) await app.listen({ host: '127.0.0.1', port: 0 });
     const { port } = app.server.address() as AddressInfo;
     const response = await new Promise<IncomingMessage>((resolve, reject) => {
       httpRequest({ host: '127.0.0.1', port, path: '/admin/live/stream', headers: { cookie } }, resolve).on('error', reject).end();
@@ -111,6 +113,66 @@ describe('live dashboard', () => {
     });
   }
 
+  it.each([
+    ['/admin/logout', true],
+    ['/admin/logout-everywhere', false],
+  ])('closes open streams on %s', async (url, otherSessionStaysOpen) => {
+    build();
+    const [mine, other] = [await signIn(), await signIn()];
+    const myStream = await openStream(mine);
+    const otherStream = await openStream(other);
+    await Promise.all([myStream.waitFor('chat-snapshot'), otherStream.waitFor('chat-snapshot')]);
+
+    const ended = (response: IncomingMessage) => new Promise((resolve) => response.once('end', () => resolve(true)));
+    const expected = [ended(myStream.response), ...(otherSessionStaysOpen ? [] : [ended(otherStream.response)])];
+    await app.inject({ method: 'POST', url, headers: { cookie: mine } });
+    await Promise.all(expected);
+    expect(otherStream.response.readableEnded).toBe(!otherSessionStaysOpen);
+  });
+
+  /** A dashboard left open, with a clock that also fires its heartbeat. */
+  async function openDashboard() {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    build();
+    const cookie = await signIn();
+    const stream = await openStream(cookie);
+    const passDays = (days: number) => {
+      vi.setSystemTime(Date.now() + days * 24 * 60 * 60 * 1000);
+      vi.advanceTimersByTime(15_000);
+    };
+    return { cookie, stream, passDays };
+  }
+
+  async function visit(cookie: string) {
+    expect((await app.inject({ method: 'GET', url: '/admin', headers: { cookie } })).statusCode).toBe(200);
+  }
+
+  it('closes a stream left open past the longest a session may last', async () => {
+    const { cookie, stream, passDays } = await openDashboard();
+    for (let day = 10; day < 90; day += 10) {
+      passDays(10);
+      await visit(cookie);
+    }
+    expect(stream.response.readableEnded).toBe(false);
+    const ended = new Promise((resolve) => stream.response.once('end', () => resolve(true)));
+    passDays(10);
+    expect(await ended).toBe(true);
+  });
+
+  it('closes a stream after 14 days without a visit, counted from the latest one', async () => {
+    const { cookie, stream, passDays } = await openDashboard();
+    passDays(13);
+    await visit(cookie);
+    passDays(13);
+    // Time for a wrongly closed stream to arrive.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(stream.response.readableEnded).toBe(false);
+
+    const ended = new Promise((resolve) => stream.response.once('end', () => resolve(true)));
+    passDays(2);
+    expect(await ended).toBe(true);
+  });
+
   it('requires the admin session for the page and its stream', async () => {
     build();
     for (const url of ['/admin/live', '/admin/live/stream']) {
@@ -138,7 +200,7 @@ describe('live dashboard', () => {
     store.donations.setInvoiceId(donation.publicId, 'inv');
     store.donations.applyPaymentUpdate(
       donation.publicId,
-      { status: 'finished', paymentId: 'p', invoiceId: 'inv', payCurrency: 'ltc', actuallyPaid: '1' },
+      { status: 'finished', paymentId: 'p', invoiceId: 'inv', payCurrency: 'ltc', actuallyPaid: '1', ...paidInFull() },
       'confirmed',
     );
     const unpaid = store.donations.create({ donorName: 'Unpaid', message: '', amountMinor: 500, currency: 'usd' });

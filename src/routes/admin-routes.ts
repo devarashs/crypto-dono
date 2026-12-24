@@ -4,26 +4,34 @@
  *   GET  /admin/login                     sign-in form
  *   POST /admin/login                     check the password, start a session
  *   POST /admin/logout                    end the session
+ *   POST /admin/logout-everywhere         end every session, on every device
  *   GET  /admin                           donation history (?before=<id>&all=1)
  *   POST /admin/donations/:id/replay      show a donation's alert again
  *   POST /admin/donations/:id/skip        drop a pending alert, also from live overlays
+ *   POST /admin/events/:id/skip           drop a waiting follow, sub, ... alert
+ *   POST /admin/events/skip-all           drop all of them; donations stay
  *   GET  /admin/{twitch,kick}/connect     start linking a channel (redirects to the platform)
  *   GET  /admin/{twitch,kick}/callback    where the platform sends the streamer back
  *   POST /admin/{twitch,kick}/disconnect  unlink the channel and stop its alerts
  *
  * Sessions are @fastify/session's, kept in the database (admin/session-store.ts)
  * so restarts and deploys do not sign the admin out; they end after 14 days
- * without a visit (rolling: each admin request extends them). The
+ * without a visit (rolling: each admin request extends them), 90 days after
+ * signing in, or when ADMIN_PASSWORD changes (admin/admin-session.ts). The
  * cookie is scoped to /admin and HttpOnly. Over HTTPS it is Secure and
  * SameSite=Strict; over plain HTTP (localhost) the library lowers it to
  * SameSite=Lax. Both keep the cookie off cross-site POST requests, and every
  * state-changing admin action is a POST, so another site cannot submit them.
+ * Posts from another origin, which includes other subdomains, are refused too.
  */
 import fastifyCookie from '@fastify/cookie';
 import fastifySession from '@fastify/session';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isCorrectAdminPassword } from '../admin/admin-auth.ts';
+import { createAdminSessionPolicy, type AdminSignIn } from '../admin/admin-session.ts';
+import { createSqliteSessionStore, type AdminSessionStore } from '../admin/session-store.ts';
+import { openDatabase } from '../database.ts';
 import type { ConnectionStore } from '../platforms/connection-store.ts';
 import type { TwitchApi } from '../twitch/twitch-api.ts';
 import { connectTwitch, disconnectTwitch } from '../twitch/twitch-connection.ts';
@@ -34,15 +42,18 @@ import type { HealthPlatform, SubscriptionHealth } from '../platforms/subscripti
 import { registerLiveDashboardRoutes, type LiveDashboardDependencies } from './live-dashboard-routes.ts';
 import type { PlatformStatus } from '../web/admin-pages.ts';
 import type { AlertHub } from '../alerts/alert-hub.ts';
+import type { PendingAlerts } from '../alerts/pending-alerts.ts';
 import { donationToAlertSource, type AlertPresenter, type PresentedAlert } from '../alerts/alert-presenter.ts';
 import type { Config } from '../config.ts';
 import type { DonationRepository } from '../donations/donation-repository.ts';
 import { renderAdminDashboard, renderLoginPage } from '../web/admin-pages.ts';
+import { renderErrorPage } from '../web/pages.ts';
+import { isSameOriginRequest } from '../web/same-origin.ts';
 import { sendHtml } from './donation-routes.ts';
 
 declare module 'fastify' {
   interface Session {
-    isAdmin?: boolean;
+    admin?: AdminSignIn;
   }
 }
 
@@ -50,12 +61,13 @@ export type AdminRouteDependencies = {
   readonly config: Config & { readonly adminPassword: string };
   readonly donations: DonationRepository;
   readonly alertHub: AlertHub;
+  readonly pendingAlerts: PendingAlerts;
   readonly presentAlert: AlertPresenter;
   readonly publishAlert: (presented: PresentedAlert) => void;
   /** Signs the session cookie; at least 32 characters. */
   readonly sessionSecret: string;
   /** Where sign-ins are kept; in memory when absent (tests). */
-  readonly sessionStore?: fastifySession.SessionStore;
+  readonly sessionStore?: AdminSessionStore;
   readonly connections: ConnectionStore;
   /** Present when TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are set. */
   readonly twitch?: {
@@ -98,10 +110,12 @@ const notices: Readonly<Record<string, string>> = {
   'kick-failed': 'Kick could not be reached or refused the request. Check the server log and try again.',
   'kick-expired': 'That Kick sign-in took too long or was already used. Click Connect Kick again.',
   'kick-disconnected': 'Kick disconnected. Its alerts have stopped.',
+  'event-skipped': 'Event skipped. It will not be shown.',
+  'events-skipped': 'All waiting events skipped. Donations are still shown.',
 };
 
 export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRouteDependencies): void {
-  const { config, donations, alertHub, presentAlert, publishAlert, connections, twitch, kick, subscriptionHealth } = dependencies;
+  const { config, donations, alertHub, pendingAlerts, presentAlert, publishAlert, connections, twitch, kick, subscriptionHealth } = dependencies;
   const now = dependencies.now ?? Date.now;
   const twitchRedirectUri = `${config.publicBaseUrl}/admin/twitch/callback`;
   const kickRedirectUri = `${config.publicBaseUrl}/admin/kick/callback`;
@@ -142,11 +156,30 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
     return { state: 'connected', login: connection.accountLogin, ...(problem !== null && { problem }) };
   }
 
+  const sessionStore = dependencies.sessionStore ?? createSqliteSessionStore(openDatabase(':memory:'));
+  const sessionPolicy = createAdminSessionPolicy(config.adminPassword, dependencies.sessionSecret, now);
+
+  /** Open live dashboards: how to close each, and the session it belongs to. */
+  const openStreams = new Map<() => void, string>();
+  function closeStreams(belongsToSession: (sessionStoreId: string) => boolean): void {
+    for (const [close, sessionStoreId] of openStreams) if (belongsToSession(sessionStoreId)) close();
+  }
+
+  app.addHook('onRequest', async (request, reply) => {
+    // The site-wide "no-referrer" would make browsers withhold the origin from
+    // this site's own forms as well, and the check below needs it.
+    reply.header('referrer-policy', 'same-origin');
+    if (request.method === 'POST' && !isSameOriginRequest(request, config.publicBaseUrl)) {
+      request.log.warn('Refused an admin request from another origin');
+      return sendHtml(reply, 403, renderErrorPage('That request was refused', 'Open the admin page and try again from there.'));
+    }
+  });
+
   app.register(fastifyCookie);
   app.register(fastifySession, {
     secret: dependencies.sessionSecret,
     cookieName: 'crypto_dono_admin',
-    ...(dependencies.sessionStore !== undefined && { store: dependencies.sessionStore }),
+    store: sessionStore,
     // Saved, with a fresh expiry, on every admin response: the expiry slides.
     rolling: true,
     // No cookie at all until someone signs in.
@@ -163,11 +196,14 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
   });
 
   async function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
-    if (request.session.isAdmin !== true) return reply.redirect('/admin/login', 303);
+    if (sessionPolicy.isValid(request.session.admin)) return;
+    // Opened with an earlier password, or too old: gone for good, not just refused.
+    if (request.session.isPersisted()) await request.session.destroy();
+    return reply.redirect('/admin/login', 303);
   }
 
   app.get('/admin/login', async (request, reply) => {
-    if (request.session.isAdmin === true) return reply.redirect('/admin', 303);
+    if (sessionPolicy.isValid(request.session.admin)) return reply.redirect('/admin', 303);
     return sendHtml(reply, 200, renderLoginPage());
   });
 
@@ -184,14 +220,24 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
       }
       // A fresh session id on sign-in, so an id planted before login is useless.
       await request.session.regenerate();
-      request.session.isAdmin = true;
+      request.session.admin = sessionPolicy.signIn();
       request.log.info('Admin signed in');
       return reply.redirect('/admin', 303);
     },
   );
 
   app.post('/admin/logout', async (request, reply) => {
+    const { sessionStoreId } = request.session;
     await request.session.destroy();
+    closeStreams((streamSessionId) => streamSessionId === sessionStoreId);
+    return reply.redirect('/admin/login', 303);
+  });
+
+  app.post('/admin/logout-everywhere', { preHandler: requireAdmin }, async (request, reply) => {
+    sessionStore.destroyAll();
+    await request.session.destroy();
+    closeStreams(() => true);
+    request.log.info('Admin signed out everywhere');
     return reply.redirect('/admin/login', 303);
   });
 
@@ -206,6 +252,7 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
         limit: donationsPerPage,
         ...(Number.isSafeInteger(beforeId) && beforeId > 0 && { beforeId }),
       });
+      const payments = new Map(page.donations.map(({ id }) => [id, donations.listPayments(id)]));
       const overlayPath = `/overlay/${config.overlayToken}`;
       const notice = request.query.notice === undefined ? undefined : notices[request.query.notice];
       return sendHtml(
@@ -213,6 +260,7 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
         200,
         renderAdminDashboard({
           donations: page.donations,
+          payments,
           nextBeforeId: page.nextBeforeId,
           showUnpaid,
           overlayUrl: `${config.publicBaseUrl}${overlayPath}`,
@@ -225,6 +273,12 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
           testAlertUrl: `${overlayPath}/test`,
           twitch: platformStatus('twitch', twitch !== undefined),
           kick: platformStatus('kick', kick !== undefined),
+          waitingEvents: pendingAlerts.waitingEvents(new Date(now())).map((alert) => ({
+            id: alert.id,
+            text: (alert.headline ?? []).map((part) => part.text).join(''),
+          })),
+          // Without waiting, an open overlay can still have a queue of its own.
+          canSkipUnlistedEvents: config.replay.eventsMs === 0,
           ...(notice !== undefined && { notice }),
         }),
       );
@@ -321,7 +375,23 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
     });
   }
 
-  registerLiveDashboardRoutes(app, { ...dependencies.dashboard, donations }, requireAdmin);
+  registerLiveDashboardRoutes(app, { ...dependencies.dashboard, donations }, {
+    requireAdmin,
+    isSignedIn: (request) => {
+      // Read afresh: the request holds the session as it was when the stream
+      // opened, and visits since then may have extended it. The store leaves out
+      // one that has run out, and calls back at once.
+      let signedIn = false;
+      sessionStore.get(request.session.sessionStoreId, (_error, session) => {
+        signedIn = sessionPolicy.isValid(session?.admin);
+      });
+      return signedIn;
+    },
+    trackStream: (request, close) => {
+      openStreams.set(close, request.session.sessionStoreId);
+      return () => openStreams.delete(close);
+    },
+  });
 
   app.post<{ Params: { id: string } }>(
     '/admin/donations/:id/replay',
@@ -329,7 +399,7 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
     async (request, reply) => {
       const donation = donations.findByPublicId(request.params.id);
       if (donation === undefined) return reply.redirect('/admin?notice=not-found', 303);
-      if (donation.alertTriggeredAt === null) return reply.redirect('/admin?notice=no-alert', 303);
+      if (donation.alertTriggeredAt === null || !donation.creditedMinor) return reply.redirect('/admin?notice=no-alert', 303);
       // Current filters apply, so a word banned since then is masked in the replay too.
       const presented = presentAlert(donationToAlertSource(donation));
       publishAlert({ ...presented, alert: { ...presented.alert, replay: true } });
@@ -344,5 +414,17 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
     donations.markAlertShown(donation.publicId);
     alertHub.skip(donation.publicId);
     return reply.redirect('/admin?notice=skipped', 303);
+  });
+
+  app.post<{ Params: { id: string } }>('/admin/events/:id/skip', { preHandler: requireAdmin }, async (request, reply) => {
+    pendingAlerts.markShown(request.params.id);
+    alertHub.skip(request.params.id);
+    return reply.redirect('/admin?notice=event-skipped', 303);
+  });
+
+  app.post('/admin/events/skip-all', { preHandler: requireAdmin }, async (_request, reply) => {
+    pendingAlerts.dropEvents();
+    alertHub.skipWaitingEvents();
+    return reply.redirect('/admin?notice=events-skipped', 303);
   });
 }

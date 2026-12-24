@@ -1,9 +1,9 @@
 /**
- * In-process fan-out of donation alerts to every connected overlay.
+ * In-process fan-out of alerts to every connected overlay.
  *
  * In memory because this is a single-process, single-streamer service. An alert
- * published while no overlay is connected is not lost: the donation row keeps
- * `alert_shown_at` empty and the overlay replays it on its next connection.
+ * published while no overlay is connected is not lost: its donation or event stays
+ * marked as not shown, and pending-alerts.ts sends it on the next connection.
  */
 import type { StreamEventKind, SwitchableEventKind } from '../events/stream-event.ts';
 import type { HeadlinePart } from './headline.ts';
@@ -67,6 +67,10 @@ export type AlertHub = {
   subscribeToSkips(listener: SkipListener): () => void;
   /** Tells overlays to drop an alert, whether it is queued or on screen. */
   skip(alertId: string): void;
+  /** @returns A function that removes the listener. */
+  subscribeToEventSkips(listener: () => void): () => void;
+  /** Tells overlays to drop every platform event still waiting for its turn. */
+  skipWaitingEvents(): void;
   readonly subscriberCount: number;
 };
 
@@ -76,6 +80,7 @@ export type AlertHub = {
 export function createAlertHub(onListenerError: (error: unknown) => void = () => {}): AlertHub {
   const listeners = new Set<AlertListener>();
   const skipListeners = new Set<SkipListener>();
+  const eventSkipListeners = new Set<() => void>();
 
   function deliver<T>(targets: Set<(value: T) => void>, value: T): void {
     // Copied first so a listener unsubscribing during delivery is safe.
@@ -106,6 +111,15 @@ export function createAlertHub(onListenerError: (error: unknown) => void = () =>
     },
     skip(alertId) {
       deliver(skipListeners, alertId);
+    },
+    subscribeToEventSkips(listener) {
+      eventSkipListeners.add(listener);
+      return () => {
+        eventSkipListeners.delete(listener);
+      };
+    },
+    skipWaitingEvents() {
+      deliver(eventSkipListeners, undefined);
     },
     get subscriberCount() {
       return listeners.size;

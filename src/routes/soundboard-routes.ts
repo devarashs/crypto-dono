@@ -22,7 +22,7 @@ import { sendHtml, startCheckout } from './donation-routes.ts';
 export type SoundboardRouteDependencies = {
   readonly config: Config & { readonly soundboard: readonly Sound[] };
   readonly donations: DonationRepository;
-  readonly nowPayments: NowPaymentsClient;
+  readonly nowPayments: Pick<NowPaymentsClient, 'createInvoice'>;
 };
 
 export function registerSoundboardRoutes(app: FastifyInstance, dependencies: SoundboardRouteDependencies): void {
