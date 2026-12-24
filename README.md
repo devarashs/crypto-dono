@@ -5,17 +5,39 @@ pay in the coin of their choice through [NOWPayments](https://nowpayments.io),
 and the donation pops up on stream as an alert in OBS. Optionally it is read
 aloud.
 
-One streamer, one small service, configured entirely through a `.env` file.
+One streamer, one small service. Settings live in a `.env` file, and your own
+sounds and images in the `custom/` folder.
+
+Updating an installation from before December 2026? Read
+[Coming back to an older installation](deploy/README.md#coming-back-to-an-older-installation)
+first.
+
+**For viewers**
 
 - **Donation page**: name, amount and message, then NOWPayments' hosted checkout.
+- **Leaderboard** on that page: top donors and recent donations. Donors can opt out.
+- **Soundboard** (optional): viewers pay to play a sound on stream.
+
+**On stream, in OBS**
+
 - **OBS alerts**: a transparent Browser Source with a queue, a chime or your own
   sound, your own image and wording, and replay of alerts missed while OBS was
   closed.
+- **Twitch and Kick alerts** (optional): follows, subs, gift subs, bits, Kicks and
+  raids in the same overlay.
+- **More overlays**: a table of the biggest donations, chat, a viewer count, and
+  Starting Soon, Be Right Back and Ending Soon scenes.
 - **Text-to-speech** (optional): messages read aloud by [Piper](https://github.com/OHF-Voice/piper1-gpl),
   played through OBS's own mixer.
 - **Message filtering**: banned words, a length limit, and minimum amounts to
   show a message or read it aloud.
-- **Admin page**: donation history, replay or skip alerts, send test alerts.
+
+**For you**
+
+- **Admin page**: donation history, replay or skip alerts, connect Twitch and Kick.
+- **Live dashboard**: chat, activity and stream status in one window.
+- **Payments you can rely on**: donations count for the amount that arrived, and
+  payments whose notification went missing are looked up.
 
 ## How it works
 
@@ -40,15 +62,21 @@ into an alert when the payment reaches the status you choose.
   - an **API key** (dashboard: payment settings, API keys),
   - an **IPN secret** (dashboard: payment settings, Instant payment
     notifications). NOWPayments only shows it in full once, so save it.
-- **Docker** (recommended), or **Node.js 24** or newer.
+- **Git**, and **Docker** with Compose (recommended) or **Node.js 24** or newer.
 - A **public HTTPS address** for the service. NOWPayments has to reach it to
   report payments. See [Deploying](#deploying) for three ways to get one.
 - **OBS Studio**.
 
 ## Quick start
 
+This runs the service on your own computer. For an always-on server, follow
+[deploy/README.md](deploy/README.md) instead; it covers everything from an empty
+server onwards.
+
+Copy the repository's address from the green **Code** button on GitHub, then:
+
 ```bash
-git clone <this repository> crypto-dono
+git clone <repository address> crypto-dono
 cd crypto-dono
 cp .env.example .env
 ```
@@ -62,9 +90,16 @@ Fill in `.env`. The required settings are:
 | `NOWPAYMENTS_IPN_SECRET` | From the NOWPayments dashboard |
 | `OVERLAY_TOKEN` | A long random string, see below |
 
-Generate the overlay token with:
+Set `ADMIN_PASSWORD` too (12 characters or more), or there is no admin page.
+
+To try things out before you have a public address, put `http://localhost:3000` in
+`PUBLIC_BASE_URL`. The pages and test alerts work; real payments cannot be reported
+until the address is public.
+
+Generate the overlay token with either of these:
 
 ```bash
+openssl rand -hex 24
 node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
 ```
 
@@ -75,9 +110,10 @@ docker compose up -d --build
 ```
 
 If anything in `.env` is missing or wrong, the service refuses to start and
-lists every problem at once. Check with `docker compose logs`.
+lists every problem at once. Check with `docker compose logs crypto-dono`.
 
-Every setting, with its default, is described in [.env.example](.env.example).
+Open <http://localhost:3000> for the donation page and <http://localhost:3000/admin>
+for the admin page. [Settings](#settings) lists everything you can change.
 
 ### Without Docker
 
@@ -109,6 +145,29 @@ OBS is not loading the overlay URL.
 **Keep the overlay URL private.** It contains the token, and anyone with it can
 watch your alert feed or send test alerts. Do not show it on stream.
 
+### More overlays
+
+Each of these is a Browser source of its own. The admin page lists their full
+addresses; they all begin with your overlay URL.
+
+| Add to the overlay URL | Shows | Size |
+| --- | --- | --- |
+| `/board` | The 10 biggest single donations | 542 × 340, or larger |
+| `/chat` | Twitch and Kick chat, without a box. Messages fade after 30 seconds: `?fade=60` changes that, and `?fade=0` keeps them. `?max=20` shows up to 20 messages instead of 12 | any |
+| `/viewers` | How many are watching on Twitch and Kick; hidden while you are offline | any |
+| `/scene/starting-soon` | Full-screen scene. `?minutes=5` adds a countdown, up to 180 | 1920 × 1080 |
+| `/scene/brb` | The same, for a break | 1920 × 1080 |
+| `/scene/ending-soon` | The same, for the end of the stream | 1920 × 1080 |
+
+The scenes show a QR code of your donation page, top donors, the latest donations,
+chat, the viewer count and your social links. The countdown starts when the page
+loads, so tick **Refresh browser when scene becomes active** in OBS to restart it
+each time.
+
+Chat and the viewer count need Twitch or Kick to be connected. Anonymous donations,
+and donors who opted out, are never listed by name on any of these. Banned words are
+masked.
+
 ### Alerts while OBS is closed
 
 Alerts that arrive while no overlay is connected, because OBS is closed or
@@ -120,6 +179,25 @@ of them.
 Donations wait up to a day. Follows, subs, bits, Kicks and raids wait up to an hour,
 so a night of follows does not flood the start of your next stream. Change this
 with `DONATION_REPLAY_MINUTES` and `EVENT_REPLAY_MINUTES`.
+
+## Donation page and leaderboard
+
+`STREAMER_NAME` appears in the heading. `DONATION_CURRENCY` is what donors enter
+amounts in; they still pay in crypto. `DONATION_MIN_AMOUNT` and
+`DONATION_MAX_AMOUNT` limit the amount, and `DONATION_PRESETS` sets the one-tap
+amounts. `SOCIAL_LINKS` adds a strip of icons below the form:
+
+```
+SOCIAL_LINKS=twitch=https://www.twitch.tv/you,kick=https://kick.com/you
+```
+
+The leaderboard shows the top 100 donors and the 25 latest donations: name, amount
+and date, never messages. Donors can untick "Show me on the public leaderboard", and
+Anonymous is never listed. Donations under the same name are added up, and nobody
+checks who uses a name.
+
+`LEADERBOARD=off` hides it. Donors are then not asked whether they want to be listed,
+so donations made while it is off never appear by name on stream either.
 
 ## Customising alerts
 
@@ -149,7 +227,11 @@ and in `.env`:
 
 ```
 TTS_URL=http://piper:5000
+COMPOSE_PROFILES=tts
 ```
+
+With `COMPOSE_PROFILES` set, a plain `docker compose up -d` includes Piper from then
+on. `TTS_TEMPLATE` changes what is said.
 
 The first start downloads the voice (about 60 MB). The default voice,
 `en_US-ljspeech-medium`, is trained on public-domain recordings. To use another
@@ -190,7 +272,14 @@ history and changing a filter affects every alert shown afterwards.
 Set `ADMIN_PASSWORD` (12 characters or more) and open `/admin`. It shows your
 donation history with the original messages, your overlay and test-alert links,
 and lets you **replay** an alert or **skip** one. Skipping also removes it from
-an overlay that is showing it right now.
+an overlay that is showing it right now. **All, including unpaid** also lists
+checkouts that were never paid.
+
+**Open live dashboard** (`/admin/live`) is a page to keep open while you stream:
+Twitch and Kick chat together, follows, subs, donations and sounds as they happen,
+and whether each channel is live, with viewers and uptime. Chat is read-only.
+**Clear chat** empties it there and on stream; it also clears by itself when you go
+live. The latest 300 chat messages and 30 days of events are kept in the database.
 
 The admin page is disabled when `ADMIN_PASSWORD` is empty.
 
@@ -219,9 +308,12 @@ overlay as donations, through Twitch's EventSub webhooks.
 
 The service needs a public HTTPS address on port 443, since Twitch delivers
 events there. Which kinds alert, their wording, duration and sounds are set
-with the `EVENT_*` settings in `.env.example`. If Twitch stops sending events
+with the `EVENT_*` [settings](#settings). If Twitch stops sending events
 (for example after you change your password), the admin page says so and offers
 **Reconnect Twitch**.
+
+Once a day, and a minute after each start, the service checks that Twitch and Kick
+still have its alerts set up. If one is missing, the admin page offers to reconnect.
 
 ## Kick alerts
 
@@ -235,6 +327,9 @@ own wording in `EVENT_TEMPLATE_KICKS`. Kick's API has no raid event.
 2. Put its Client ID and Client Secret in `KICK_CLIENT_ID` and
    `KICK_CLIENT_SECRET`, and restart.
 3. Open `/admin` and click **Connect Kick**.
+
+Kick does not report when a moderator deletes a single message, so that message
+stays in the chat overlay. A ban does remove the viewer's messages.
 
 Every message is checked against Kick's public signing key, which the service
 fetches from Kick (and fetches again if Kick rotates it).
@@ -376,6 +471,8 @@ For a quick test, run a temporary tunnel and use the address it prints as
 cloudflared tunnel --url http://localhost:3000
 ```
 
+Put that address in `PUBLIC_BASE_URL` and run `docker compose up -d` again.
+
 The address changes on every restart, and invoices created under an old
 address send their webhooks to a dead URL. For real streams, set up a
 [named tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
@@ -395,14 +492,118 @@ settings, and attach a **persistent volume at `/app/data`**. Without the volume,
 your donation history is lost on every deploy. If the platform's proxy does not
 connect from a private address, set `TRUST_PROXY` to its range.
 
+## Settings
+
+All settings go in `.env`. An empty one uses its default.
+[.env.example](.env.example) explains each in more detail. Apply changes with
+`docker compose up -d`, or restart `npm start`.
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| `PUBLIC_BASE_URL` | The public address of the service | required |
+| `HOST` | Network interface to listen on. Leave empty with Docker | `0.0.0.0` |
+| `PORT` | Port to listen on. Leave empty with the Caddy setup in `deploy/` | `3000` |
+| `TRUST_PROXY` | Which proxies to believe about visitors' addresses; see [Deploying](#deploying) | private networks |
+| `LOG_LEVEL` | `fatal`, `error`, `warn`, `info`, `debug` or `trace` | `info` |
+| `DATABASE_PATH` | The database file. Leave empty with Docker | `data/crypto-dono.sqlite` |
+| `STREAMER_NAME` | Name in the donation page's heading | none |
+| **NOWPayments** | | |
+| `NOWPAYMENTS_API_KEY` | API key from their dashboard | required |
+| `NOWPAYMENTS_IPN_SECRET` | Checks that payment notifications are genuine | required |
+| `NOWPAYMENTS_SANDBOX` | `true` uses their test system, which needs its own account and keys | `false` |
+| **Donations** | | |
+| `DONATION_CURRENCY` | Currency of amounts, such as `usd` or `eur` | `usd` |
+| `DONATION_MIN_AMOUNT` | Smallest donation | `1` |
+| `DONATION_MAX_AMOUNT` | Largest donation | `1000` |
+| `DONATION_PRESETS` | One-tap amounts, up to 8, or `none` | `5,10,25,50,100` |
+| `UNDERPAYMENT_TOLERANCE_PERCENT` | How far short a payment may fall and still count in full, 0 to 20 | `5` |
+| `LEADERBOARD` | `off` hides the public leaderboard | `on` |
+| `SOCIAL_LINKS` | Icon links, up to 10 | none |
+| **Alerts** | | |
+| `OVERLAY_TOKEN` | The secret part of the overlay URL, 24 characters or more | required |
+| `ALERT_ON_STATUS` | When a donation alerts: `confirming`, `confirmed` or `finished` | `confirmed` |
+| `ALERT_DURATION_SECONDS` | Time on screen, 2 to 60 | `8` |
+| `ALERT_TEXT_TEMPLATE` | Wording, with `{name}` and `{amount}` | `{name} donated {amount}` |
+| `ALERT_SOUND` | A file in `custom/`, or `none` | built-in chime |
+| `ALERT_IMAGE` | A file in `custom/` | none |
+| `CUSTOM_ASSETS_DIR` | Folder for your files. Leave empty with Docker | `custom` |
+| `DONATION_REPLAY_MINUTES` | How long a donation waits for OBS, up to 10080; `0` for never | `1440` |
+| `EVENT_REPLAY_MINUTES` | The same for follows, subs and so on, up to 1440 | `60` |
+| **Messages and speech** | | |
+| `MESSAGE_MAX_LENGTH` | Longest message, 10 to 500 characters | `300` |
+| `MESSAGE_MIN_AMOUNT` | Smallest donation whose message is shown | `0` |
+| `BANNED_WORDS` | Words or phrases to mask, separated by commas | none |
+| `TTS_URL` | Address of the Piper server; empty for no speech | none |
+| `TTS_TEMPLATE` | What is said, with `{name}`, `{amount}` and `{message}` | `{name} donated {amount}. {message}` |
+| `TTS_MIN_AMOUNT` | Smallest donation that is read aloud | `0` |
+| `PIPER_VOICE` | Voice of the Piper container | `en_US-ljspeech-medium` |
+| **Admin page** | | |
+| `ADMIN_PASSWORD` | 12 characters or more; empty turns the admin page off | none |
+| **Twitch and Kick** | | |
+| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Your Twitch application; needs the admin page | none |
+| `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET` | Your Kick app; needs the admin page | none |
+| `EVENT_ALERTS` | Which events alert: `follow`, `sub`, `gift`, `cheer`, `raid`, or `none` | all |
+| `EVENT_DURATION_SECONDS` | Time on screen, 2 to 60 | `6` |
+| `EVENT_TEMPLATE_FOLLOW` | Wording, with `{name}` | `{name} just followed` |
+| `EVENT_TEMPLATE_SUB` | Wording, with `{name}` | `{name} subscribed` |
+| `EVENT_TEMPLATE_RESUB` | Wording, with `{name}` and `{months}` | `{name} resubscribed for {months} months` |
+| `EVENT_TEMPLATE_GIFT` | Wording, with `{name}`, `{count}` and `{subs}` | `{name} gifted {count} {subs}` |
+| `EVENT_TEMPLATE_CHEER` | Wording for bits, with `{name}` and `{bits}` | `{name} cheered {bits} bits` |
+| `EVENT_TEMPLATE_KICKS` | Wording for Kicks, with `{name}` and `{kicks}` | `{name} sent {kicks} Kicks` |
+| `EVENT_TEMPLATE_RAID` | Wording, with `{name}` and `{viewers}` | `{name} is raiding with {viewers} viewers` |
+| `EVENT_SOUND_FOLLOW`, `EVENT_SOUND_SUB`, `EVENT_SOUND_GIFT`, `EVENT_SOUND_CHEER`, `EVENT_SOUND_RAID` | A file in `custom/`, or `none`. Resubs use the sub sound, Kicks the cheer sound | a tone for each |
+
+The server setup in [deploy/README.md](deploy/README.md) adds a few lines of its own:
+`DOMAIN`, `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR` and `COMPOSE_PROFILES`.
+
 ## Backups
 
-Everything lives in the data volume: the SQLite database and the admin session
-key. Copy it out with:
+Everything the service stores is in its data volume: the database (donations,
+payments, sign-ins, chat and events), and two small key files, for the admin sign-in
+and for Twitch. Your `.env` and `custom/` folder are not in it, so keep copies of
+those as well.
+
+On Linux or macOS, this makes a copy of the database while the service runs, in the
+`backups` folder of your home folder:
 
 ```bash
-docker compose cp crypto-dono:/app/data ./backup
+sh deploy/backup.sh
 ```
+
+On any system, this copies everything. Stop the service first: a copy of a database
+in use can be damaged.
+
+```bash
+docker compose stop crypto-dono
+docker compose cp crypto-dono:/app/data ./backup
+docker compose start crypto-dono
+```
+
+With `npm start`, stop the service and copy the `data` folder.
+
+[deploy/README.md](deploy/README.md#5-nightly-backup) has a nightly backup and how to
+restore one.
+
+## Updating
+
+Back up first. Then, with Docker:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+or without:
+
+```bash
+git pull
+npm ci
+npm start
+```
+
+The database is brought up to date when the service starts. On a server, use
+`sh deploy/update.sh`, which also makes the backup and goes back to the old version if
+the new one does not start. See [deploy/README.md](deploy/README.md#updating).
 
 ## Development
 

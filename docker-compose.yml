@@ -11,8 +11,7 @@ services:
     volumes:
       # A named volume rather than a ./data bind mount: on Linux, Docker creates a
       # missing bind-mount directory owned by root, which the container's
-      # unprivileged user cannot write. Back up with:
-      #   docker compose cp crypto-dono:/app/data ./backup
+      # unprivileged user cannot write. Backups: see README.md.
       - crypto-dono-data:/app/data
       # Your own alert sound and image, see custom/README.md. Read-only: the
       # service never writes here.

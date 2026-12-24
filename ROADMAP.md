@@ -93,8 +93,8 @@ Each can be revisited; none is load-bearing enough to block work.
 - [x] 11. Someone else can self-host it from the README alone: NOWPayments setup,
       deployment (VPS, PaaS, home PC behind a tunnel), OBS setup. Licence and CI.
       Verified by following the Quick start on a fresh clone with Docker Compose,
-      and by running the CI test job (typecheck, 416 tests) on Linux. The GitHub
-      Actions workflow itself has not run yet: the repository is not on GitHub.
+      and by running the CI test job (typecheck, 416 tests) on Linux. The repository
+      has since been published, and GitHub Actions runs on every pull request.
 
 ## Phase 5 — Retro-futuristic redesign
 
@@ -247,7 +247,8 @@ raids cannot alert.
 Agreed 2026-10-13: one admin page for streaming to Twitch, Kick and YouTube at
 once (OBS multistream), instead of three tabs. Decided: chat read-only; Twitch
 and Kick only (no YouTube); viewers' chat is never saved, only the last few
-hundred messages kept in memory; laid out for a wide browser window.
+hundred messages kept in memory (changed by item 39); laid out for a wide
+browser window.
 
 - [x] 30. /admin/live, behind the admin password and updating live: an activity
       feed of follows, subs, gift subs, bits, Kicks, raids, donations with their
@@ -339,6 +340,39 @@ YouTube is not pursued. Layouts adapt instead of assuming several platforms.
       donation history and saved chat did not survive.
       Verified: HTTPS with a Let's Encrypt certificate, the admin page, a
       manual backup, and an automatic deploy from GitHub.
+
+## Phase 16 — Payments and operation you can rely on
+
+Merged in December 2026. Verified by unit, route and browser tests, and in CI by
+running the Docker images and a real update with rollback. Not yet seen with a real
+payment or in OBS.
+
+- [x] 44. A donation counts for the amount received, not the amount asked for, with a
+      tolerance for network fees (UNDERPAYMENT_TOLERANCE_PERCENT). Donations from
+      before this that never reached `finished` have no known amount and leave the
+      boards until their webhook is sent again (migration 12).
+- [x] 45. Each payment has its own record, so a second payment, a change of coin and
+      a refund are added up correctly. Repeat deposits are listed on the admin page
+      but never credited automatically (migration 14).
+- [x] 46. Payments whose webhook went missing are looked up at NOWPayments for 14
+      days. A donation found too late counts without an alert (migration 15).
+- [x] 47. Every kind of alert waits while no overlay is connected and shows once when
+      it is back, donations first. Waiting events can be skipped, one or all
+      (migration 13; DONATION_REPLAY_MINUTES, EVENT_REPLAY_MINUTES).
+- [x] 48. Admin sign-ins end after 90 days at most, when the password changes, or with
+      "Sign out everywhere". Forms posted from other sites are refused.
+- [x] 49. Only the proxies in TRUST_PROXY are believed about a visitor's address, the
+      port is published on the machine itself only, and logs leave out the overlay
+      token and full donation ids.
+- [x] 50. Updates fetch current base images, check the Caddyfile first, and keep the
+      logs of a failed deploy on the server. Dependabot proposes updates weekly.
+      Automatic deploys (item 17) run only when DEPLOY_ENABLED is `true`.
+- [x] 51. The alert overlay is tested in a real browser: order, skipping, replay,
+      speech and reconnecting.
+
+## Phase 17 — Next
+
+- [ ] 52. A donation goal for OBS, and a CSV export of the donation history (issue #9).
 
 ## Deferred ideas
 
