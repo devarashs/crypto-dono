@@ -115,6 +115,51 @@ jobs:
           echo 'not a Caddyfile {' >> deploy/Caddyfile
           expect_rollback "A version with a broken Caddyfile"
           grep "The new Caddyfile is not valid" update.log
+      # Runs the commands as deploy/README.md gives them, on the copy from above.
+      - name: Back up, preview and restore as documented
+        env:
+          COMPOSE_FILE: docker-compose.yml:deploy/compose.production.yml
+          DOMAIN: localhost
+        run: |
+          ln -s "$RUNNER_TEMP/crypto-dono" ~/crypto-dono
+          cd ~/crypto-dono
+          # Prints the first code block after a line of the guide.
+          documented() {
+            awk -v after="$1" 'index($0, after) { found = 1 } found && /^```/ { if (inside) exit; inside = 1; next } inside' \
+              "$GITHUB_WORKSPACE/deploy/README.md"
+          }
+          donate() {
+            docker compose exec -T crypto-dono node -e "
+              const database = new (require('node:sqlite').DatabaseSync)('data/crypto-dono.sqlite');
+              database.exec(\"INSERT INTO donations (public_id, donor_name, donor_name_key, amount_minor, currency, status, alert_triggered_at, created_at, updated_at)
+                VALUES ('$1', '$1', '$1', 500, 'usd', 'sending', 't', 't', 't')\");"
+          }
+          donors() {
+            docker compose exec -T crypto-dono node -e "
+              const database = new (require('node:sqlite').DatabaseSync)('data/crypto-dono.sqlite');
+              console.log(database.prepare('SELECT donor_name FROM donations').all().map((row) => row.donor_name).join());"
+          }
+
+          donate before
+          sleep 1 # Backups are named by the second.
+          sh deploy/backup.sh
+          backup="$(ls -t ~/backups | head -1)"
+          documented '**2. See which donations' > preview.sh
+          bash -e preview.sh | tee preview.log
+          grep sending preview.log
+
+          donate after
+          test "$(donors)" = before,after
+          documented '### Restoring a backup' | sed "s/^backup=.*/backup=$backup/" > restore.sh
+          bash -e restore.sh
+          curl -fsSk --retry 10 --retry-all-errors https://localhost/healthz
+          test "$(donors)" = before
+          donate again # The service's user can write to the restored file.
+
+          docker compose stop crypto-dono
+          docker compose cp crypto-dono:/app/data ./backup
+          docker compose start crypto-dono
+          test -s backup/crypto-dono.sqlite
 
   # Deploys main to the server once both checks pass. Configured per repository:
   #   variable: DEPLOY_ENABLED ("true" turns this job on)
