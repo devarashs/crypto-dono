@@ -128,17 +128,16 @@ jobs:
             awk -v after="$1" 'index($0, after) { found = 1 } found && /^```/ { if (inside) exit; inside = 1; next } inside' \
               "$GITHUB_WORKSPACE/deploy/README.md"
           }
+          sql() {
+            docker compose exec -T crypto-dono node -e "
+              const database = new (require('node:sqlite').DatabaseSync)('data/crypto-dono.sqlite');
+              console.log(database.prepare(process.argv[1]).all().map((row) => row.donor_name).join());" "$1"
+          }
           donate() {
-            docker compose exec -T crypto-dono node -e "
-              const database = new (require('node:sqlite').DatabaseSync)('data/crypto-dono.sqlite');
-              database.exec(\"INSERT INTO donations (public_id, donor_name, donor_name_key, amount_minor, currency, status, alert_triggered_at, created_at, updated_at)
-                VALUES ('$1', '$1', '$1', 500, 'usd', 'sending', 't', 't', 't')\");"
+            sql "INSERT INTO donations (public_id, donor_name, donor_name_key, amount_minor, currency, status, alert_triggered_at, created_at, updated_at)
+              VALUES ('$1', '$1', '$1', 500, 'usd', 'sending', 't', 't', 't')"
           }
-          donors() {
-            docker compose exec -T crypto-dono node -e "
-              const database = new (require('node:sqlite').DatabaseSync)('data/crypto-dono.sqlite');
-              console.log(database.prepare('SELECT donor_name FROM donations').all().map((row) => row.donor_name).join());"
-          }
+          donors() { sql 'SELECT donor_name FROM donations ORDER BY id'; }
 
           donate before
           sleep 1 # Backups are named by the second.
