@@ -43,6 +43,8 @@ in_app node -e "
   database.exec(\"VACUUM INTO '$snapshot'\");
   database.close();
 "
+# Copying needs a container, running or not, and `docker compose down` removes it.
+docker compose up --no-start --no-recreate --no-deps crypto-dono
 docker compose cp "crypto-dono:/app/$snapshot" "$backup_dir/crypto-dono-$stamp.sqlite"
 
 find "$backup_dir" -name 'crypto-dono-*.sqlite' -mtime +"$keep_days" -delete

@@ -252,12 +252,15 @@ forward, but an older version still works with a newer database.
 
 For an installation from before December 2026, or one that has been switched off for
 a while. That update changed how donations are counted and added database migrations
-12 to 15, so take these steps in order.
+12 to 16, so take these steps in order.
 
-**1. Back up.** Do this first, whether or not the service is running:
+**1. Back up.** Do this first, whether or not the service is running. The second line
+matters after `docker compose down`: the older backup script, which the update in step
+3 runs too, needs the containers to exist. It does not start them.
 
 ```bash
 cd ~/crypto-dono
+docker compose up --no-start --no-recreate
 sh deploy/backup.sh
 cp .env ~/backups/env-before-update
 ls -lh ~/backups
@@ -302,6 +305,7 @@ migrations run at the first start:
 | 13 | Keeps follows, subs and other events until OBS has shown them |
 | 14 | Gives each payment its own record |
 | 15 | Records when NOWPayments was last asked about a payment |
+| 16 | Adds a place for the donation goal |
 
 If the script stops because the checkout "has diverged", someone changed files on the
 server. `git status` and `git log origin/main..HEAD` show what; put your own changes

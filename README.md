@@ -25,7 +25,7 @@ first.
   closed.
 - **Twitch and Kick alerts** (optional): follows, subs, gift subs, bits, Kicks and
   raids in the same overlay.
-- **More overlays**: a table of the biggest donations, chat, a viewer count, and
+- **More overlays**: a donation goal, a table of the biggest donations, chat, a viewer count, and
   Starting Soon, Be Right Back and Ending Soon scenes.
 - **Text-to-speech** (optional): messages read aloud by [Piper](https://github.com/OHF-Voice/piper1-gpl),
   played through OBS's own mixer.
@@ -34,7 +34,8 @@ first.
 
 **For you**
 
-- **Admin page**: donation history, replay or skip alerts, connect Twitch and Kick.
+- **Admin page**: donation history, also as a CSV file; replay or skip alerts; set a
+  goal; connect Twitch and Kick.
 - **Live dashboard**: chat, activity and stream status in one window.
 - **Payments you can rely on**: donations count for the amount that arrived, and
   payments whose notification went missing are looked up.
@@ -153,6 +154,7 @@ addresses; they all begin with your overlay URL.
 | Add to the overlay URL | Shows | Size |
 | --- | --- | --- |
 | `/board` | The 10 biggest single donations | 542 × 340, or larger |
+| `/goal` | Progress towards your [donation goal](#donation-goal); empty until you set one | 600 × 120 |
 | `/chat` | Twitch and Kick chat, without a box. Messages fade after 30 seconds: `?fade=60` changes that, and `?fade=0` keeps them. `?max=20` shows up to 20 messages instead of 12 | any |
 | `/viewers` | How many are watching on Twitch and Kick; hidden while you are offline | any |
 | `/scene/starting-soon` | Full-screen scene. `?minutes=5` adds a countdown, up to 180 | 1920 × 1080 |
@@ -598,7 +600,8 @@ sh deploy/backup.sh
 ```
 
 On any system, this copies everything. Stop the service first: a copy of a database
-in use can be damaged.
+in use can be damaged. After `docker compose down`, run
+`docker compose up --no-start` instead of the first line.
 
 ```bash
 docker compose stop crypto-dono

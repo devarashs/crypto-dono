@@ -160,6 +160,19 @@ jobs:
           docker compose start crypto-dono
           test -s backup/crypto-dono.sqlite
 
+          # With the containers removed: the script alone, then the documented
+          # commands with a script like the earlier one, which needs a container.
+          rm -r ~/backups
+          docker compose down
+          sh deploy/backup.sh
+          test "$(find ~/backups -name 'crypto-dono-*.sqlite' -size +0 | wc -l)" = 1
+          rm -r ~/backups
+          docker compose down
+          sed -i '/^docker compose up --no-start/d' deploy/backup.sh
+          documented '**1. Back up.**' > backup.sh
+          bash -e backup.sh
+          test "$(find ~/backups -name 'crypto-dono-*.sqlite' -size +0 | wc -l)" = 1
+
   # Deploys main to the server once both checks pass. Configured per repository:
   #   variable: DEPLOY_ENABLED ("true" turns this job on)
   #   secrets:  DEPLOY_HOST (server address), DEPLOY_KNOWN_HOSTS (its SSH host key),

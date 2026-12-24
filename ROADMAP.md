@@ -366,13 +366,21 @@ payment or in OBS.
       token and full donation ids.
 - [x] 50. Updates fetch current base images, check the Caddyfile first, and keep the
       logs of a failed deploy on the server. Dependabot proposes updates weekly.
-      Automatic deploys (item 17) run only when DEPLOY_ENABLED is `true`.
+      Automatic deploys (item 17) run only when the variable DEPLOY_ENABLED is `true`,
+      or when the variable DEPLOY_HOST, which earlier versions used, still exists.
 - [x] 51. The alert overlay is tested in a real browser: order, skipping, replay,
       speech and reconnecting.
 
-## Phase 17 — Next
+## Phase 17 — Goal and records
 
-- [ ] 52. A donation goal for OBS, and a CSV export of the donation history (issue #9).
+Merged in December 2026. Verified by unit, route and browser tests, and in a browser
+against a local server. Not yet seen in OBS or with a real payment.
+
+- [x] 52. A donation goal for OBS, set on the admin page: it adds up the amounts
+      received since a start date, and a refund lowers it (migration 16).
+- [x] 53. The donation history as a CSV file from the admin page, with requested and
+      credited amounts and payment ids. Text that a spreadsheet could run as a formula
+      is made harmless.
 
 ## Deferred ideas
 
