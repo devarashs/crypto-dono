@@ -6,6 +6,10 @@
  *   POST /admin/logout                    end the session
  *   POST /admin/logout-everywhere         end every session, on every device
  *   GET  /admin                           donation history (?before=<id>&all=1)
+ *   GET  /admin/donations.csv             the whole history, for a spreadsheet
+ *   GET  /admin/goal                      the donation goal and its form
+ *   POST /admin/goal                      set or change it
+ *   POST /admin/goal/remove               take it off the overlay
  *   POST /admin/donations/:id/replay      show a donation's alert again
  *   POST /admin/donations/:id/skip        drop a pending alert, also from live overlays
  *   POST /admin/events/:id/skip           drop a waiting follow, sub, ... alert
@@ -27,6 +31,7 @@
 import fastifyCookie from '@fastify/cookie';
 import fastifySession from '@fastify/session';
 import { randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isCorrectAdminPassword } from '../admin/admin-auth.ts';
 import { createAdminSessionPolicy, type AdminSignIn } from '../admin/admin-session.ts';
@@ -45,8 +50,11 @@ import type { AlertHub } from '../alerts/alert-hub.ts';
 import type { PendingAlerts } from '../alerts/pending-alerts.ts';
 import { donationToAlertSource, type AlertPresenter, type PresentedAlert } from '../alerts/alert-presenter.ts';
 import type { Config } from '../config.ts';
+import { donationCsv } from '../donations/donation-csv.ts';
 import type { DonationRepository } from '../donations/donation-repository.ts';
-import { renderAdminDashboard, renderLoginPage } from '../web/admin-pages.ts';
+import { validateGoalForm, type GoalStore } from '../donations/goal.ts';
+import { currencyFractionDigits, formatMinorUnits } from '../money.ts';
+import { renderAdminDashboard, renderGoalPage, renderLoginPage } from '../web/admin-pages.ts';
 import { renderErrorPage } from '../web/pages.ts';
 import { isSameOriginRequest } from '../web/same-origin.ts';
 import { sendHtml } from './donation-routes.ts';
@@ -60,6 +68,8 @@ declare module 'fastify' {
 export type AdminRouteDependencies = {
   readonly config: Config & { readonly adminPassword: string };
   readonly donations: DonationRepository;
+  /** The donation goal; not offered when absent. */
+  readonly goals?: GoalStore;
   readonly alertHub: AlertHub;
   readonly pendingAlerts: PendingAlerts;
   readonly presentAlert: AlertPresenter;
@@ -111,11 +121,13 @@ const notices: Readonly<Record<string, string>> = {
   'kick-expired': 'That Kick sign-in took too long or was already used. Click Connect Kick again.',
   'kick-disconnected': 'Kick disconnected. Its alerts have stopped.',
   'event-skipped': 'Event skipped. It will not be shown.',
+  'goal-saved': 'Goal saved. The overlay shows it within a few seconds.',
+  'goal-removed': 'Goal removed. The overlay is empty until you set another.',
   'events-skipped': 'All waiting events skipped. Donations are still shown.',
 };
 
 export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRouteDependencies): void {
-  const { config, donations, alertHub, pendingAlerts, presentAlert, publishAlert, connections, twitch, kick, subscriptionHealth } = dependencies;
+  const { config, donations, goals, alertHub, pendingAlerts, presentAlert, publishAlert, connections, twitch, kick, subscriptionHealth } = dependencies;
   const now = dependencies.now ?? Date.now;
   const twitchRedirectUri = `${config.publicBaseUrl}/admin/twitch/callback`;
   const kickRedirectUri = `${config.publicBaseUrl}/admin/kick/callback`;
@@ -261,10 +273,12 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
         renderAdminDashboard({
           donations: page.donations,
           payments,
+          goal: goals?.progress() ?? null,
           nextBeforeId: page.nextBeforeId,
           showUnpaid,
           overlayUrl: `${config.publicBaseUrl}${overlayPath}`,
           boardUrl: `${config.publicBaseUrl}${overlayPath}/board`,
+          goalUrl: `${config.publicBaseUrl}${overlayPath}/goal`,
           chatUrl: `${config.publicBaseUrl}${overlayPath}/chat`,
           viewersUrl: `${config.publicBaseUrl}${overlayPath}/viewers`,
           sceneUrls: ['starting-soon?minutes=5', 'brb', 'ending-soon'].map(
@@ -284,6 +298,48 @@ export function registerAdminRoutes(app: FastifyInstance, dependencies: AdminRou
       );
     },
   );
+
+  app.get('/admin/donations.csv', { preHandler: requireAdmin }, async (request, reply) => {
+    request.log.info('Donation history exported');
+    return reply
+      .type('text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="donations-${new Date(now()).toISOString().slice(0, 10)}.csv"`)
+      .header('cache-control', 'no-store')
+      .send(Readable.from(donationCsv(donations)));
+  });
+
+  if (goals !== undefined) {
+    /** The one donors pay in now, then any from before it was changed. */
+    const goalCurrencies = () => {
+      const goal = goals.progress();
+      return [...new Set([config.donation.currency, ...goals.donationCurrencies(), ...(goal === null ? [] : [goal.currency])])];
+    };
+
+    app.get('/admin/goal', { preHandler: requireAdmin }, async (_request, reply) => {
+      const goal = goals.progress();
+      const values =
+        goal === null
+          ? { title: '', target: '', currency: config.donation.currency, startsOn: new Date(now()).toISOString().slice(0, 10) }
+          : { ...goal, target: formatMinorUnits(goal.targetMinor, currencyFractionDigits(goal.currency)) };
+      return sendHtml(reply, 200, renderGoalPage({ goal, currencies: goalCurrencies(), values }));
+    });
+
+    app.post('/admin/goal', { preHandler: requireAdmin }, async (request, reply) => {
+      const currencies = goalCurrencies();
+      const result = validateGoalForm(request.body, currencies);
+      if (!result.ok) {
+        const { values, errors } = result;
+        return sendHtml(reply, 400, renderGoalPage({ goal: goals.progress(), currencies, values, errors }));
+      }
+      goals.save(result.goal);
+      return reply.redirect('/admin?notice=goal-saved', 303);
+    });
+
+    app.post('/admin/goal/remove', { preHandler: requireAdmin }, async (_request, reply) => {
+      goals.remove();
+      return reply.redirect('/admin?notice=goal-removed', 303);
+    });
+  }
 
   if (twitch !== undefined) {
     const twitchDependencies = {

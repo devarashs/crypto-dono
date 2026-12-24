@@ -40,13 +40,18 @@ export type BigDonation = {
 
 export type LeaderboardQueries = ReturnType<typeof createLeaderboardQueries>;
 
-/** The rows a public list may show; the same rule in every query. */
-const listedPaidDonations = `
-  show_on_leaderboard = 1
-  AND alert_triggered_at IS NOT NULL
+/** The donations that count towards any total: paid, and not undone since. */
+export const countedDonations = `
+  alert_triggered_at IS NOT NULL
   AND credited_minor > 0
   AND status NOT IN ('refunded', 'failed', 'expired')
   AND currency = :currency
+`;
+
+/** The rows a public list may show; the same rule in every query. */
+const listedPaidDonations = `
+  show_on_leaderboard = 1
+  AND ${countedDonations}
   AND donor_name_key <> :anonymousKey
 `;
 

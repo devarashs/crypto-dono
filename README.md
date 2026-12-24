@@ -346,6 +346,33 @@ played Air horn" and plays that file instead of the alert sound, for up to 20
 seconds. Purchases count as donations on the leaderboard and the on-stream
 table. The test-alert page has a button for each sound.
 
+## Donation goal
+
+Show viewers how close you are to an amount. On `/admin`, click **Set a goal** and
+enter a title, the amount, its currency and a start date. Then add the goal link from
+that page to OBS as another Browser Source, 600 wide and 120 high.
+
+The bar follows new donations within a few seconds. It counts the amounts received
+since the start date (midnight UTC), not the amounts asked for, and goes back down
+when a donation is refunded. Anonymous donations, and those hidden from the
+leaderboard, count too: only the total is shown, never a name.
+
+There is one goal at a time. Saving another replaces it, and with none set the
+overlay is empty. Neither changes your donations.
+
+## Exporting donations
+
+**Download every donation as a CSV file** on `/admin` gives you the whole history for a
+spreadsheet: one row per donation, unpaid ones included, with the date (UTC), donor,
+message, requested and credited amounts, currency, status and NOWPayments payment
+ids. The credited amount is what counts; it is empty when nothing was received, or
+when the donation was refunded. The payment ids include repeat deposits, which are
+never credited.
+
+A name or message that a spreadsheet could run as a formula, such as one that starts
+with `=`, gets an apostrophe in front. The file holds everything donors wrote, so
+keep it private.
+
 ## Choosing when alerts fire
 
 `ALERT_ON_STATUS` sets how far a payment must get before its alert shows:

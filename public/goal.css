@@ -1,0 +1,94 @@
+/*
+ * Donation goal: a transparent page whose bar fills the Browser Source's width
+ * (designed for 600 × 120). Like the donations table, there is no fill behind
+ * the text, so every line carries a dark halo. Only transform animates.
+ */
+@import url('tokens.css');
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font-mono);
+  color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.goal {
+  box-sizing: border-box;
+  display: grid;
+  /* Not wider than the source, however long the title. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  text-shadow: var(--overlay-text-halo);
+}
+
+.goal[hidden] {
+  display: none;
+}
+
+.goal__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.goal__title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: var(--tracking-wide);
+}
+
+.goal__percent,
+.goal__amounts {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal__amounts {
+  margin: 0;
+}
+
+.goal__percent,
+.goal__raised {
+  color: var(--color-accent);
+}
+
+.goal__track {
+  height: 1.25rem;
+  overflow: hidden;
+  background: var(--overlay-surface);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+}
+
+.goal__fill {
+  height: 100%;
+  background: var(--color-accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform var(--motion-entrance) var(--ease-out);
+}
+
+.goal--reached .goal__fill {
+  background: var(--color-rank-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goal__fill {
+    transition: none;
+  }
+}
