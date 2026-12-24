@@ -21,7 +21,7 @@
     "@fastify/formbody": "^9.0.2",
     "@fastify/rate-limit": "^11.3.1",
     "@fastify/session": "^11.2.2",
-    "@fastify/static": "^10.1.12",
+    "@fastify/static": "^11.0.0",
     "@fontsource-variable/orbitron": "^5.3.1",
     "@fontsource/share-tech-mono": "^5.3.1",
     "escape-html": "^1.0.3",
