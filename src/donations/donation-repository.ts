@@ -164,6 +164,7 @@ export function createDonationRepository(database: Database, now: () => Date = (
     ORDER BY id DESC
     LIMIT ?
   `);
+  const listOldestFirstStatement = database.prepare('SELECT * FROM donations WHERE id > ? ORDER BY id LIMIT ?');
   const setInvoiceStatement = database.prepare(`
     UPDATE donations SET nowpayments_invoice_id = ?, updated_at = ?
     WHERE public_id = ?
@@ -392,6 +393,15 @@ export function createDonationRepository(database: Database, now: () => Date = (
       ) as DonationRow[];
       const page = rows.slice(0, limit).map(toDonation);
       return { donations: page, nextBeforeId: rows.length > limit ? (page.at(-1)?.id ?? null) : null };
+    },
+
+    /**
+     * Every donation in turn, paid or not, for reading the whole history in steps.
+     *
+     * @param options.afterId The last row id of the previous step; 0 to begin.
+     */
+    listOldestFirst(options: { afterId: number; limit: number }): Donation[] {
+      return (listOldestFirstStatement.all(options.afterId, options.limit) as DonationRow[]).map(toDonation);
     },
 
     /** @returns The updated donation, or `undefined` if no donation has that id. */
